@@ -65,6 +65,7 @@ def extract_root_bundle(src: str, workdir: str, log=print) -> str:
     """从 zip / hdog / 已解出的 root bundle 得到 _root_bundle 路径。"""
     os.makedirs(workdir, exist_ok=True)
     dest = os.path.join(workdir, ROOT_BUNDLE)
+    temp_hdog = None
 
     if os.path.isfile(src) and src.lower().endswith(".zip"):
         log("打开安装包 zip：" + src)
@@ -82,6 +83,7 @@ def extract_root_bundle(src: str, workdir: str, log=print) -> str:
                         break
                     d.write(chunk)
         src = hdog_path
+        temp_hdog = hdog_path
 
     if os.path.isfile(src) and open(src, "rb").read(5) == MAGIC:
         entries = hdog_entries(src)
@@ -98,6 +100,11 @@ def extract_root_bundle(src: str, workdir: str, log=print) -> str:
                     break
                 d.write(chunk)
                 left -= len(chunk)
+        if temp_hdog:
+            try:
+                os.remove(temp_hdog)   # 2.8GB 的临时 hdog 已用完，别留在工作目录
+            except OSError:
+                pass
         return dest
 
     if os.path.isfile(src):
@@ -183,7 +190,8 @@ def category_of(folders: list[str]) -> str:
                      ("/Rounds/", "Rounds"), ("/Attachments/", "Attachments"),
                      ("/Sosig/", "Sosig"), ("/MeleeWeapons/", "MeleeWeapons"),
                      ("/Wearables/", "Wearables"), ("/Explosives/", "Explosives"),
-                     ("/ToolsAndToys/", "ToolsAndToys")]:
+                     ("/ToolsAndToys/", "ToolsAndToys"), ("/Props", "Props"),
+                     ("/Cosmetics", "Cosmetics")]:
         if seg in s:
             return cat
     return ""
@@ -210,12 +218,15 @@ def merge_items(new: list[dict], refs: set[str], old_catalog: dict | None,
         if not key:
             continue
         ref = it.get("ref") or ref_for(key, refs)
+        cat = it.get("category") or category_of(it.get("folders", []))
         if key in old_by_key:
             # 若旧条目缺引用而新扫描到了，补上（不覆盖已有引用）
             old = old_by_key[key]
             if not old.get("ref") and ref:
                 old["ref"] = ref
                 old["verified"] = True
+            if not old.get("category") and cat:
+                old["category"] = cat
             old_en, old_zh = old.get("en", ""), old.get("zh", "")
             if looks_chinese(it["en"]) and not old_zh:
                 old["zh"] = it["en"]
@@ -229,7 +240,7 @@ def merge_items(new: list[dict], refs: set[str], old_catalog: dict | None,
             "zh": name if looks_chinese(name) else "",
             "type": it.get("type"),
             "hidden": it.get("hidden") or 0,
-            "category": it.get("category") or category_of(it.get("folders", [])),
+            "category": cat,
             "folders": it.get("folders", []),
             "ref": ref,
             "ref_alt": None,

@@ -10,6 +10,7 @@ H3VR2 存档修改器 —— 核心逻辑（无第三方依赖）
 """
 from __future__ import annotations
 
+import copy
 import glob
 import gzip
 import hashlib
@@ -1348,6 +1349,7 @@ def default_user_data() -> dict:
         "store_presets": {},               # {名称: {note, store, boxes:[{item,sectionID,price}]}}
         "inventory_presets": {},           # {名称: {note, items:[{item,size}]}}
         "favorites": [],                   # [物品 extref / AssetKey]
+        "item_overrides": {},              # {AssetKey: {gridSize:[w,h], pocketSize:0..3, allowPocket:0/1, ...}}
     }
 
 
@@ -1374,6 +1376,8 @@ def load_user_data(path: str | None = None) -> dict:
                 ud[k] = v
             elif k == "favorites" and isinstance(v, list):
                 ud[k] = [str(x) for x in v if x]
+            elif k == "item_overrides" and isinstance(v, dict):
+                ud[k] = {str(a): b for a, b in v.items() if isinstance(b, dict)}
             elif k == "version":
                 ud[k] = v
         return ud
@@ -1737,6 +1741,707 @@ def duplicate_inventory_slot(data: dict, page_index: int, slot_index: int) -> di
     inventory_pages(data)[pi].setdefault("items", []).append(slot)
     return {"page": pi, "index": len(inventory_pages(data)[pi]["items"]) - 1,
             "rectMin": list(spot)}
+
+
+# ---------------------------------------------------------------- 容器 / 物品属性（v0.5.0）
+
+PLAYER_HUB_FILE = "PlayerHubState.json.gz"
+MAX_ITEM_GRID = 32
+MAX_CONTAINER_GRID = 20
+
+POCKET_SIZE_LABELS = {
+    0: "0 极小（弹匣类）",
+    1: "1 小（手枪 / 中型）",
+    2: "2 大（步枪 / 大型）",
+    3: "3 背包级",
+}
+
+
+def _player_state(data: dict) -> dict:
+    hub = (data.get(PLAYER_HUB_FILE) or {}).get("Data") or {}
+    ps = hub.get("PlayerState")
+    return ps if isinstance(ps, dict) else {}
+
+
+def _state_item_key(state: dict) -> tuple[str, str, dict]:
+    objs = (state or {}).get("Objects") or []
+    ref = ""
+    for o in objs:
+        if isinstance(o, dict) and o.get("ItemDef"):
+            ref = o.get("ItemDef", "")
+            break
+    return asset_key(ref), ref, (item_by_ref(ref) or {})
+
+
+def _walk_item_state(fname: str, loc: tuple, state, placement, label: str,
+                     out: list, depth: int = 0):
+    if not isinstance(state, dict) or depth > 8:
+        return
+    key, ref, it = _state_item_key(state)
+    out.append({
+        "loc": loc, "file": fname, "state": state, "placement": placement,
+        "key": key, "ref": ref, "zh": it.get("zh") or it.get("en") or "",
+        "label": label, "depth": depth,
+        "refs": [o.get("ItemDef", "") for o in state.get("Objects") or []
+                 if isinstance(o, dict)],
+    })
+    for oi, o in enumerate(state.get("Objects") or []):
+        if not isinstance(o, dict):
+            continue
+        for ci, c in enumerate(o.get("Components") or []):
+            if not isinstance(c, dict):
+                continue
+            cs = c.get("State") or {}
+            cid = c.get("Id") or ("#%d" % ci)
+            if isinstance(cs.get("gridSize"), list) and isinstance(cs.get("items"), list):
+                for ii, slot in enumerate(cs["items"]):
+                    if not isinstance(slot, dict):
+                        continue
+                    child = slot.get("contents")
+                    if isinstance(child, dict):
+                        _walk_item_state(
+                            fname, loc + (("griditem", oi, ci, ii),), child, slot,
+                            "%s / %s[%d]" % (label, cid, ii + 1), out, depth + 1)
+            elif isinstance(cs.get("contents"), dict) and \
+                    isinstance(cs["contents"].get("Objects"), list):
+                _walk_item_state(
+                    fname, loc + (("pocket", oi, ci),), cs["contents"], None,
+                    "%s / 口袋 %s" % (label, cid), out, depth + 1)
+
+
+def iter_item_instances(data: dict) -> list[dict]:
+    """遍历存档里的全部物品实例：仓库槽位、穿戴物、玩家口袋、容器子格与口袋内物品。
+
+    返回的每条记录含 state（物品状态字典，含 GridSize）、placement（仓库/格子里的
+    摆放字典，含 rectMin/rectSize；口袋内物品为 None）、loc（定位元组）、file、key 等。
+    """
+    out: list[dict] = []
+    if INVENTORY_FILE in data:
+        for pi, pg in enumerate(inventory_pages(data)):
+            for si, slot in enumerate(pg.get("items") or []):
+                if not isinstance(slot, dict):
+                    continue
+                st = slot.get("contents")
+                if isinstance(st, dict):
+                    _walk_item_state(INVENTORY_FILE, (("inv", pi, si),), st, slot,
+                                     "仓库 第%d页 #%d" % (pi + 1, si + 1), out)
+    if PLAYER_HUB_FILE in data:
+        hub = _player_state(data)
+        for wi, w in enumerate(hub.get("Wearables") or []):
+            if not isinstance(w, dict):
+                continue
+            st = w.get("State")
+            if isinstance(st, dict):
+                _walk_item_state(PLAYER_HUB_FILE, (("wear", wi),), st, None,
+                                 "穿戴 %s" % (w.get("Slot") or wi), out)
+        for pi, pk in enumerate(hub.get("Pockets") or []):
+            if not isinstance(pk, dict):
+                continue
+            st = (pk.get("state") or {}).get("contents")
+            if isinstance(st, dict):
+                _walk_item_state(PLAYER_HUB_FILE, (("ppocket", pi),), st, None,
+                                 "玩家口袋 #%d" % (pi + 1), out)
+    return out
+
+
+def _resolve_base(data: dict, base: tuple) -> dict | None:
+    kind = base[0]
+    if kind == "inv":
+        pages = inventory_pages(data)
+        if not 0 <= base[1] < len(pages):
+            return None
+        items = pages[base[1]].get("items") or []
+        if not 0 <= base[2] < len(items) or not isinstance(items[base[2]], dict):
+            return None
+        slot = items[base[2]]
+        st = slot.get("contents")
+        return {"state": st, "placement": slot, "file": INVENTORY_FILE} \
+            if isinstance(st, dict) else None
+    if kind == "wear":
+        ws = _player_state(data).get("Wearables") or []
+        if not 0 <= base[1] < len(ws) or not isinstance(ws[base[1]], dict):
+            return None
+        st = ws[base[1]].get("State")
+        return {"state": st, "placement": None, "file": PLAYER_HUB_FILE} \
+            if isinstance(st, dict) else None
+    if kind == "ppocket":
+        ps = _player_state(data).get("Pockets") or []
+        if not 0 <= base[1] < len(ps) or not isinstance(ps[base[1]], dict):
+            return None
+        st = (ps[base[1]].get("state") or {}).get("contents")
+        return {"state": st, "placement": None, "file": PLAYER_HUB_FILE} \
+            if isinstance(st, dict) else None
+    return None
+
+
+def get_item_node(data: dict, loc: tuple) -> dict | None:
+    """按 loc 定位物品实例，返回 {state, placement, file}。"""
+    if not loc:
+        return None
+    node = _resolve_base(data, loc[0])
+    if not node:
+        return None
+    for step in loc[1:]:
+        st = node.get("state")
+        if not isinstance(st, dict) or not step:
+            return None
+        try:
+            if step[0] == "griditem":
+                _, oi, ci, ii = step
+                cs = st["Objects"][oi]["Components"][ci]["State"]
+                slot = cs["items"][ii]
+                node = {"state": slot["contents"], "placement": slot,
+                        "file": node["file"]}
+            elif step[0] == "pocket":
+                _, oi, ci = step
+                cs = st["Objects"][oi]["Components"][ci]["State"]
+                node = {"state": cs["contents"], "placement": None,
+                        "file": node["file"]}
+            else:
+                return None
+        except Exception:
+            return None
+        if not isinstance(node.get("state"), dict):
+            return None
+    return node
+
+
+def _sync_rect_for_size(state: dict, placement: dict | None,
+                        old_gs: list, new_gs: list) -> list | None:
+    """改物品固有占格时同步摆放占格：原来旋转 90° 摆放的保持旋转。"""
+    if not placement:
+        return None
+    try:
+        old_rect = [int(v) for v in (placement.get("rectSize") or old_gs)[:2]]
+    except Exception:
+        old_rect = list(old_gs)
+    rotated = (old_gs[0] != old_gs[1] and old_rect == [old_gs[1], old_gs[0]])
+    rect = [new_gs[1], new_gs[0]] if rotated else [new_gs[0], new_gs[1]]
+    placement["rectSize"] = rect
+    return rect
+
+
+def set_item_grid_size(data: dict, loc: tuple, w: int, h: int,
+                       sync_rect: bool = True) -> dict | None:
+    """修改单个物品实例的固有占格（contents.GridSize），并同步仓库/格子里的 rectSize。"""
+    node = get_item_node(data, loc)
+    if not node:
+        return None
+    try:
+        w, h = int(w), int(h)
+    except Exception:
+        return None
+    if not (1 <= w <= MAX_ITEM_GRID and 1 <= h <= MAX_ITEM_GRID):
+        return None
+    state, placement = node["state"], node["placement"]
+    old_gs = [int(v) for v in (state.get("GridSize") or [1, 1])[:2]]
+    new_gs = [w, h]
+    state["GridSize"] = new_gs
+    rect = _sync_rect_for_size(state, placement, old_gs, new_gs) if sync_rect else None
+    return {"loc": loc, "file": node["file"], "old": old_gs, "new": new_gs,
+            "rectSize": rect}
+
+
+def reflow_containing_grid(data: dict, loc: tuple) -> dict:
+    """重排某物品所在的容器（仓库页或父容器子格）；返回 {ok, overflow, spilled, file}。"""
+    if not loc:
+        return {"ok": True, "overflow": [], "spilled": 0, "file": None}
+    base = loc[0]
+    if len(loc) == 1 and base[0] == "inv":
+        r = reflow_inventory_page(data, base[1])
+        return {"ok": not r["overflow"], "overflow": r["overflow"],
+                "spilled": r["spilled"], "file": INVENTORY_FILE}
+    if len(loc) >= 2 and loc[-1] and loc[-1][0] == "griditem":
+        step = loc[-1]
+        _, oi, ci, _ii = step
+        parent = get_item_node(data, loc[:-1])
+        if parent:
+            try:
+                cs = parent["state"]["Objects"][oi]["Components"][ci]["State"]
+                gw, gh = int(cs["gridSize"][0]), int(cs["gridSize"][1])
+                ov = reflow_placements_best(cs.get("items") or [], gw, gh)
+                return {"ok": not ov, "overflow": ov, "spilled": 0,
+                        "file": parent["file"]}
+            except Exception:
+                pass
+    return {"ok": True, "overflow": [], "spilled": 0,
+            "file": loc[0] and ("Inventory.json.gz" if loc[0][0] == "inv" else PLAYER_HUB_FILE)}
+
+
+def resize_item_in_save(data: dict, loc: tuple, w: int, h: int) -> dict:
+    """修改单个物品固有占格并自动重排所在仓库页/父容器子格；放不下则回滚。"""
+    node = get_item_node(data, loc)
+    if not node:
+        return {"ok": False, "error": "找不到该物品实例"}
+    try:
+        w, h = int(w), int(h)
+    except Exception:
+        return {"ok": False, "error": "宽高必须是整数"}
+    if not (1 <= w <= MAX_ITEM_GRID and 1 <= h <= MAX_ITEM_GRID):
+        return {"ok": False, "error": "占格宽高范围 1~%d" % MAX_ITEM_GRID}
+    state, placement = node["state"], node["placement"]
+    old_gs = [int(v) for v in (state.get("GridSize") or [1, 1])[:2]]
+    old_rect = copy.deepcopy(placement.get("rectSize")) if placement is not None else None
+    old_min = copy.deepcopy(placement.get("rectMin")) if placement is not None else None
+    state["GridSize"] = [w, h]
+    if placement is not None:
+        _sync_rect_for_size(state, placement, old_gs, [w, h])
+    r = reflow_containing_grid(data, loc)
+    if not r.get("ok"):
+        state["GridSize"] = old_gs
+        if placement is not None:
+            placement["rectSize"] = old_rect
+            placement["rectMin"] = old_min
+        # 重排失败可能已移动其它物品，尽量恢复到重排前
+        if len(loc) == 1 and loc[0][0] == "inv":
+            reflow_inventory_page(data, loc[0][1])
+        return {"ok": False, "error": "改大后所在格子放不下（会与其他物品重叠）",
+                "overflow": r.get("overflow") or []}
+    return {"ok": True, "old": old_gs, "new": [w, h], "file": node["file"],
+            "spilled": r.get("spilled", 0)}
+
+
+def container_grids(node: dict) -> list[dict]:
+    """返回某物品实例的全部容器子格：[{obj, comp, id, state}]。"""
+    st = (node or {}).get("state") or {}
+    out = []
+    for oi, o in enumerate(st.get("Objects") or []):
+        if not isinstance(o, dict):
+            continue
+        for ci, c in enumerate(o.get("Components") or []):
+            if not isinstance(c, dict):
+                continue
+            cs = c.get("State") or {}
+            if isinstance(cs.get("gridSize"), list) and isinstance(cs.get("items"), list):
+                out.append({"obj": oi, "comp": ci, "id": c.get("Id") or ("#%d" % ci),
+                            "state": cs})
+    return out
+
+
+def list_containers(data: dict) -> list[dict]:
+    """列出存档里所有带子格的容器实例（背包、回收袋、口袋内的包等）。"""
+    out = []
+    for rec in iter_item_instances(data):
+        node = {"state": rec["state"], "placement": rec["placement"], "file": rec["file"]}
+        grids = container_grids(node)
+        if not grids:
+            continue
+        gs = []
+        for g in grids:
+            try:
+                w, h = int(g["state"]["gridSize"][0]), int(g["state"]["gridSize"][1])
+            except Exception:
+                w, h = 1, 1
+            gs.append({"obj": g["obj"], "comp": g["comp"], "id": g["id"],
+                       "size": [w, h], "count": len(g["state"].get("items") or [])})
+        out.append({
+            "loc": rec["loc"], "file": rec["file"], "key": rec["key"], "ref": rec["ref"],
+            "zh": rec["zh"], "label": rec["label"], "depth": rec["depth"],
+            "outer": [int(v) for v in (rec["state"].get("GridSize") or [1, 1])[:2]],
+            "grids": gs,
+        })
+    return out
+
+
+def get_container_grid(data: dict, loc: tuple, obj_i: int, comp_i: int) -> dict | None:
+    node = get_item_node(data, loc)
+    if not node:
+        return None
+    try:
+        cs = node["state"]["Objects"][obj_i]["Components"][comp_i]["State"]
+    except Exception:
+        return None
+    if isinstance(cs, dict) and isinstance(cs.get("gridSize"), list) and \
+            isinstance(cs.get("items"), list):
+        return cs
+    return None
+
+
+# ---------------------------------------------------------------- 网格重排
+
+def _placement_size(it: dict) -> tuple[int, int]:
+    try:
+        w, h = int(it["rectSize"][0]), int(it["rectSize"][1])
+        return max(1, w), max(1, h)
+    except Exception:
+        return 1, 1
+
+
+def reflow_placements(items: list, gw: int, gh: int,
+                      keep_positions: bool = True) -> list[int]:
+    """把一组摆放字典（rectMin/rectSize）重排进 gw×gh 网格；返回放不下的下标列表。"""
+    gw, gh = int(gw), int(gh)
+    n = len(items)
+    occ = [[False] * gw for _ in range(gh)]
+    placed = [False] * n
+    sizes = [_placement_size(it) for it in items]
+
+    def fits(x, y, w, h):
+        if w < 1 or h < 1 or x < 0 or y < 0 or x + w > gw or y + h > gh:
+            return False
+        for yy in range(y, y + h):
+            row = occ[yy]
+            for xx in range(x, x + w):
+                if row[xx]:
+                    return False
+        return True
+
+    def mark(x, y, w, h):
+        for yy in range(y, y + h):
+            for xx in range(x, x + w):
+                occ[yy][xx] = True
+
+    if keep_positions:
+        for i, it in enumerate(items):
+            w, h = sizes[i]
+            try:
+                x, y = int(it["rectMin"][0]), int(it["rectMin"][1])
+            except Exception:
+                continue
+            if fits(x, y, w, h):
+                mark(x, y, w, h)
+                placed[i] = True
+
+    order = sorted([i for i in range(n) if not placed[i]],
+                   key=lambda i: (-sizes[i][0] * sizes[i][1], -max(sizes[i]), i))
+    overflow = []
+    for i in order:
+        w, h = sizes[i]
+        spot = None
+        for y in range(0, gh - h + 1):
+            for x in range(0, gw - w + 1):
+                if fits(x, y, w, h):
+                    spot = (x, y)
+                    break
+            if spot:
+                break
+        if spot is None:
+            overflow.append(i)
+            continue
+        items[i]["rectMin"] = [spot[0], spot[1]]
+        mark(spot[0], spot[1], w, h)
+        placed[i] = True
+    return overflow
+
+
+def reflow_placements_best(items: list, gw: int, gh: int) -> list[int]:
+    """先尝试保留原位，失败则整体重排；取放不下数量更少的方案。"""
+    if not items:
+        return []
+    snap = [copy.deepcopy({"rectMin": it.get("rectMin"), "rectSize": it.get("rectSize")})
+            for it in items]
+    ov_keep = reflow_placements(items, gw, gh, keep_positions=True)
+    if not ov_keep:
+        return []
+    kept = [copy.deepcopy({"rectMin": it.get("rectMin"), "rectSize": it.get("rectSize")})
+            for it in items]
+    for it, s in zip(items, snap):
+        it["rectMin"] = s["rectMin"]
+        it["rectSize"] = s["rectSize"]
+    ov_fresh = reflow_placements(items, gw, gh, keep_positions=False)
+    if len(ov_fresh) <= len(ov_keep):
+        return ov_fresh
+    for it, s in zip(items, kept):
+        it["rectMin"] = s["rectMin"]
+        it["rectSize"] = s["rectSize"]
+    return ov_keep
+
+
+def _free_spot(placements: list, gw: int, gh: int, w: int, h: int):
+    if w > gw or h > gh:
+        return None
+    occ = [[False] * gw for _ in range(gh)]
+    for it in placements:
+        try:
+            x, y = int(it["rectMin"][0]), int(it["rectMin"][1])
+            ww, hh = _placement_size(it)
+        except Exception:
+            continue
+        for yy in range(max(0, y), min(gh, y + hh)):
+            for xx in range(max(0, x), min(gw, x + ww)):
+                occ[yy][xx] = True
+    for y in range(0, gh - h + 1):
+        for x in range(0, gw - w + 1):
+            if all(not occ[yy][xx] for yy in range(y, y + h)
+                   for xx in range(x, x + w)):
+                return [x, y]
+    return None
+
+
+def reflow_inventory_page(data: dict, page_index: int,
+                          allow_new_pages: bool = True) -> dict:
+    """重排某仓库页；放不下的槽位顺延到其它页或自动新建一页。"""
+    pages = inventory_pages(data)
+    if not 0 <= page_index < len(pages):
+        return {"overflow": [], "spilled": 0}
+    pg = pages[page_index]
+    gw, gh = _grid_size(pg)
+    items = pg.setdefault("items", [])
+    overflow = reflow_placements_best(items, gw, gh)
+    spilled, failed = 0, []
+    for idx in sorted(overflow, reverse=True):
+        slot = items[idx]
+        w, h = _placement_size(slot)
+        spot = None
+        for pi in range(len(pages)):
+            if pi == page_index:
+                continue
+            g2w, g2h = _grid_size(pages[pi])
+            sp = _free_spot(pages[pi].get("items") or [], g2w, g2h, w, h)
+            if sp:
+                spot = (pi, sp)
+                break
+        if spot is None and allow_new_pages and w <= 12 and h <= 8:
+            pages.append({"gridSize": [12, 8], "items": []})
+            spot = (len(pages) - 1, [0, 0])
+        if spot is None:
+            failed.append(idx)
+            continue
+        items.pop(idx)
+        slot["rectMin"] = list(spot[1])
+        pages[spot[0]].setdefault("items", []).append(slot)
+        spilled += 1
+    return {"overflow": failed, "spilled": spilled}
+
+
+def set_container_grid_size(data: dict, loc: tuple, obj_i: int, comp_i: int,
+                            w: int, h: int, auto_reflow: bool = True) -> dict:
+    """修改容器某个子格的 gridSize；放不下原有物品时整体回滚并返回失败原因。"""
+    cs = get_container_grid(data, loc, obj_i, comp_i)
+    if cs is None:
+        return {"ok": False, "error": "找不到该容器子格"}
+    try:
+        w, h = int(w), int(h)
+    except Exception:
+        return {"ok": False, "error": "宽高必须是整数"}
+    if not (1 <= w <= MAX_CONTAINER_GRID and 1 <= h <= MAX_CONTAINER_GRID):
+        return {"ok": False, "error": "子格宽高范围 1~%d" % MAX_CONTAINER_GRID}
+    old = [int(cs["gridSize"][0]), int(cs["gridSize"][1])]
+    items = cs.setdefault("items", [])
+    snap = [{"rectMin": copy.deepcopy(it.get("rectMin")),
+             "rectSize": copy.deepcopy(it.get("rectSize"))} for it in items]
+    cs["gridSize"] = [w, h]
+    moved = 0
+    if auto_reflow:
+        ov = reflow_placements_best(items, w, h)
+        if ov:
+            cs["gridSize"] = old
+            for it, s in zip(items, snap):
+                it["rectMin"], it["rectSize"] = s["rectMin"], s["rectSize"]
+            names = []
+            for i in ov:
+                st = (items[i].get("contents") or {})
+                k, _, it = _state_item_key(st)
+                names.append(it.get("zh") or k or ("#%d" % (i + 1)))
+            return {"ok": False, "old": old, "new": [w, h],
+                    "error": "缩小后放不下：%s" % "、".join(names[:6]),
+                    "overflow": ov}
+        moved = sum(1 for it, s in zip(items, snap)
+                    if it.get("rectMin") != s.get("rectMin"))
+    return {"ok": True, "old": old, "new": [w, h], "moved": moved}
+
+
+def count_save_items(data: dict) -> dict:
+    """统计存档里每种物品（AssetKey）出现的实例数。"""
+    from collections import Counter
+    c = Counter()
+    for rec in iter_item_instances(data):
+        if rec["key"]:
+            c[rec["key"]] += 1
+    return dict(c)
+
+
+def apply_item_overrides_to_save(data: dict, overrides: dict,
+                                 keys=None) -> dict:
+    """把属性覆盖里的 gridSize 批量写入存档中所有匹配实例（含容器/口袋内），并自动重排。
+
+    只改存档层：contents.GridSize + rectSize（保持原旋转方向）；不改游戏数据文件。
+    """
+    keys = set(keys) if keys is not None else None
+    changed_locs, affected_files, updated = [], set(), 0
+    for rec in iter_item_instances(data):
+        key = rec["key"]
+        if not key or (keys is not None and key not in keys):
+            continue
+        ov = overrides.get(key)
+        if not isinstance(ov, dict):
+            continue
+        gs = ov.get("gridSize")
+        if not (isinstance(gs, (list, tuple)) and len(gs) == 2):
+            continue
+        try:
+            w, h = int(gs[0]), int(gs[1])
+        except Exception:
+            continue
+        if not (1 <= w <= MAX_ITEM_GRID and 1 <= h <= MAX_ITEM_GRID):
+            continue
+        state, placement = rec["state"], rec["placement"]
+        old_gs = [int(v) for v in (state.get("GridSize") or [1, 1])[:2]]
+        if old_gs == [w, h]:
+            continue
+        state["GridSize"] = [w, h]
+        if placement is not None:
+            _sync_rect_for_size(state, placement, old_gs, [w, h])
+        updated += 1
+        changed_locs.append(rec["loc"])
+        affected_files.add(rec["file"])
+    # 重排受影响的仓库页与容器子格
+    issues, spilled = [], 0
+    if INVENTORY_FILE in affected_files:
+        for pi in range(len(inventory_pages(data))):
+            r = reflow_inventory_page(data, pi)
+            spilled += r["spilled"]
+            for idx in r["overflow"]:
+                issues.append("仓库 第%d页 #%d 放不下" % (pi + 1, idx + 1))
+    for rec in iter_item_instances(data):
+        if rec["file"] not in affected_files:
+            continue
+        for g in container_grids({"state": rec["state"]}):
+            cs = g["state"]
+            try:
+                gw, gh = int(cs["gridSize"][0]), int(cs["gridSize"][1])
+            except Exception:
+                continue
+            ov = reflow_placements_best(cs.get("items") or [], gw, gh)
+            if ov:
+                issues.append("%s / %s 有 %d 件放不下" % (rec["label"], g["id"], len(ov)))
+    return {"updated": updated, "spilled": spilled, "issues": issues,
+            "files": sorted(affected_files), "locs": changed_locs}
+
+
+# ---------------------------------------------------------------- 物品属性覆盖（用户配置）
+
+OVERRIDE_INT_FIELDS = ("pocketSize", "allowPocket", "allowHarness", "allowSpawnLock")
+
+
+def normalize_override(ov) -> dict:
+    """把单条物品覆盖整理成合法字段：gridSize [w,h] 与 ItemStorableDef 整数字段。"""
+    out = {}
+    if not isinstance(ov, dict):
+        return out
+    gs = ov.get("gridSize")
+    if isinstance(gs, (list, tuple)) and len(gs) == 2:
+        try:
+            w, h = int(gs[0]), int(gs[1])
+            if 1 <= w <= MAX_ITEM_GRID and 1 <= h <= MAX_ITEM_GRID:
+                out["gridSize"] = [w, h]
+        except Exception:
+            pass
+    for k in OVERRIDE_INT_FIELDS:
+        v = ov.get(k)
+        if v is None or v == "":
+            continue
+        try:
+            iv = int(v)
+        except Exception:
+            continue
+        if k == "pocketSize":
+            if 0 <= iv <= 3:
+                out[k] = iv
+        elif iv in (0, 1):
+            out[k] = iv
+    return out
+
+
+def get_item_overrides(ud: dict) -> dict:
+    raw = ud.get("item_overrides")
+    if not isinstance(raw, dict):
+        return {}
+    out = {}
+    for k, v in raw.items():
+        n = normalize_override(v)
+        if k and n:
+            out[str(k)] = n
+    return out
+
+
+def set_item_override(ud: dict, key: str, fields: dict | None = None) -> dict:
+    """合并写入一条物品覆盖；fields 中传 None 表示不改该字段。"""
+    key = (key or "").strip()
+    if not key:
+        return {}
+    cur = dict(get_item_overrides(ud).get(key) or {})
+    for k, v in (fields or {}).items():
+        if v is None:
+            continue
+        if k == "gridSize":
+            n = normalize_override({"gridSize": v})
+            if "gridSize" in n:
+                cur["gridSize"] = n["gridSize"]
+        elif k in OVERRIDE_INT_FIELDS:
+            n = normalize_override({k: v})
+            if k in n:
+                cur[k] = n[k]
+    cur = normalize_override(cur)
+    ud.setdefault("item_overrides", {})
+    if cur:
+        ud["item_overrides"][key] = cur
+    else:
+        ud["item_overrides"].pop(key, None)
+    return cur
+
+
+def clear_item_override(ud: dict, key: str) -> bool:
+    ovs = ud.get("item_overrides")
+    if isinstance(ovs, dict) and key in ovs:
+        ovs.pop(key, None)
+        return True
+    return False
+
+
+def override_summary(ov: dict) -> str:
+    """把一条覆盖格式化成界面/日志可读的短文本。"""
+    parts = []
+    if not isinstance(ov, dict) or not ov:
+        return ""
+    if "gridSize" in ov:
+        parts.append("占格 %d×%d" % (ov["gridSize"][0], ov["gridSize"][1]))
+    if "pocketSize" in ov:
+        parts.append("口袋档 %d" % ov["pocketSize"])
+    if "allowPocket" in ov:
+        parts.append("可放口袋" if ov["allowPocket"] else "禁放口袋")
+    if "allowHarness" in ov:
+        parts.append("可挂载" if ov["allowHarness"] else "禁挂载")
+    if "allowSpawnLock" in ov:
+        parts.append("可锁定" if ov["allowSpawnLock"] else "禁锁定")
+    return "，".join(parts)
+
+
+def guess_hdog_paths(cfg: dict | None = None) -> list[str]:
+    """尝试从 Venture 设置 / 常见位置找出 footlong.base.hdog。"""
+    import glob as _glob
+    cands = []
+
+    def add(p):
+        if p and os.path.isfile(p) and p not in cands:
+            cands.append(p)
+
+    # 1) Venture settings.json 里的 gamesDirectory
+    la = os.environ.get("LOCALAPPDATA") or ""
+    for sj in (os.path.join(la, "Venture", "settings.json"),):
+        try:
+            with open(sj, "r", encoding="utf-8") as f:
+                gd = (json.load(f) or {}).get("gamesDirectory") or ""
+            if gd and os.path.isdir(gd):
+                for pat in ("*/footlong.base.hdog", "*/*/footlong.base.hdog",
+                            "footlong.base.hdog"):
+                    for p in _glob.glob(os.path.join(gd, pat)):
+                        add(p)
+        except Exception:
+            pass
+    # 2) 存档目录向上找 Games 同级（Venture 便携包布局）
+    for root in venture_roots(cfg):
+        cur = os.path.abspath(root)
+        for _ in range(8):
+            for pat in ("Games/*/*/footlong.base.hdog", "Games/*/footlong.base.hdog",
+                        "*/footlong.base.hdog"):
+                for p in _glob.glob(os.path.join(cur, pat)):
+                    add(p)
+            nxt = os.path.dirname(cur)
+            if nxt == cur:
+                break
+            cur = nxt
+    return cands
 
 
 # ---------------------------------------------------------------- 仓库预设

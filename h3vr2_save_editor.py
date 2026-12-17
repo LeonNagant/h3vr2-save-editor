@@ -12,6 +12,7 @@ import json
 import os
 import queue
 import shutil
+import subprocess
 import sys
 import threading
 import traceback
@@ -159,7 +160,7 @@ def pick_item(parent, app, title="选择物品", current_ref="") -> str | None:
 class App:
     def __init__(self, root: tk.Tk):
         self.root = root
-        self.root.title("H3VR2 存档编辑器 v0.4.0  ·  Slot 1 / Profile0")
+        self.root.title("H3VR2 存档编辑器 v0.5.0  ·  Slot 1 / Profile0")
         self.root.geometry("1400x940")
         self.root.minsize(1120, 720)
 
@@ -334,6 +335,8 @@ class App:
         self.tab_quick = ttk.Frame(self.nb)
         self.tab_store = ttk.Frame(self.nb)
         self.tab_inventory = ttk.Frame(self.nb)
+        self.tab_containers = ttk.Frame(self.nb)
+        self.tab_itemprops = ttk.Frame(self.nb)
         self.tab_favorites = ttk.Frame(self.nb)
         self.tab_tree = ttk.Frame(self.nb)
         self.tab_raw = ttk.Frame(self.nb)
@@ -341,6 +344,8 @@ class App:
         self.nb.add(self.tab_quick, text=" 快捷编辑 ")
         self.nb.add(self.tab_store, text=" 商店编辑 ")
         self.nb.add(self.tab_inventory, text=" 仓库编辑 ")
+        self.nb.add(self.tab_containers, text=" 容器与背包 ")
+        self.nb.add(self.tab_itemprops, text=" 物品属性 / 批量 ")
         self.nb.add(self.tab_favorites, text=" ★ 收藏与预设 ")
         self.nb.add(self.tab_tree, text=" 全部参数（树） ")
         self.nb.add(self.tab_raw, text=" 原始 JSON ")
@@ -348,6 +353,8 @@ class App:
         self._build_quick()
         self._build_store()
         self._build_inventory()
+        self._build_containers()
+        self._build_itemprops()
         self._build_favorites()
         self._build_tree()
         self._build_raw()
@@ -812,6 +819,8 @@ class App:
         self._refresh_quick()
         self._refresh_store()
         self._refresh_inventory()
+        self._refresh_containers()
+        self._refresh_itemprops()
         self._refresh_favorites()
         self._preset_refresh()
         self._refresh_tree()
@@ -1145,6 +1154,10 @@ class App:
             self.dirty.add(core.INVENTORY_FILE)
         self._refresh_store()
         self._refresh_inventory()
+        if hasattr(self, "cont_tree"):
+            self._refresh_containers()
+        if hasattr(self, "props_tree"):
+            self._refresh_itemprops()
         self._refresh_tree()
         self._refresh_raw()
         self._preset_refresh()
@@ -1225,11 +1238,20 @@ class App:
                 "已验证" if it.get("verified") else "未验证"))
 
     def _mark_inventory_dirty(self):
-        self.dirty.add(core.INVENTORY_FILE)
+        self._mark_save_dirty([core.INVENTORY_FILE], "仓库已修改，请保存或回传")
+
+    def _mark_save_dirty(self, files, msg="存档已修改，请保存或回传"):
+        for f in files or []:
+            if f:
+                self.dirty.add(f)
         self._refresh_inventory()
+        if hasattr(self, "cont_tree"):
+            self._refresh_containers()
+        if hasattr(self, "props_tree"):
+            self._refresh_itemprops()
         self._refresh_tree()
         self._refresh_raw()
-        self.set_status("仓库已修改，请保存或回传")
+        self.set_status(msg)
 
     def _selected_inv(self):
         if not hasattr(self, "inv_tree"):
@@ -1421,6 +1443,640 @@ class App:
         bb.grid(row=5, column=0, columnspan=5, sticky="e", padx=8, pady=8)
         ttk.Button(bb, text="取消", command=dlg.destroy).pack(side="right", padx=4)
         ttk.Button(bb, text="确定", command=ok).pack(side="right")
+
+    # ------------------------------------------------------------ 容器与背包页（v0.5.0）
+
+    def _build_containers(self):
+        top = ttk.Frame(self.tab_containers)
+        top.pack(fill="x", padx=6, pady=6)
+        ttk.Label(top, text="容器（背包 / 回收袋 / 穿戴口袋内的包）", font=FONT_B).pack(side="left")
+        ttk.Button(top, text="刷新", command=self._refresh_containers).pack(side="left", padx=6)
+        ttk.Label(top, text="选容器 → 选子格 → 改宽高；右侧预览格子与物品摆放（跨 Inventory / PlayerHubState）",
+                  foreground="#777777").pack(side="left", padx=8)
+
+        pane = ttk.PanedWindow(self.tab_containers, orient="horizontal")
+        pane.pack(fill="both", expand=True, padx=6, pady=(0, 6))
+        left = ttk.Frame(pane)
+        pane.add(left, weight=2)
+        lf = ttk.LabelFrame(left, text=" 容器列表 ", padding=4)
+        lf.pack(fill="both", expand=True)
+        cols = ("where", "item", "outer", "grids")
+        heads = {"where": "位置", "item": "容器物品", "outer": "外层占格", "grids": "子格数"}
+        widths = {"where": 160, "item": 170, "outer": 70, "grids": 55}
+        self.cont_tree = ttk.Treeview(lf, columns=cols, show="headings", height=9)
+        for c in cols:
+            self.cont_tree.heading(c, text=heads[c])
+            self.cont_tree.column(c, width=widths[c], anchor="w")
+        sb = ttk.Scrollbar(lf, orient="vertical", command=self.cont_tree.yview)
+        self.cont_tree.configure(yscrollcommand=sb.set)
+        sb.pack(side="right", fill="y")
+        self.cont_tree.pack(side="left", fill="both", expand=True)
+        self.cont_tree.bind("<<TreeviewSelect>>", lambda e: self._on_container_select())
+
+        gf = ttk.LabelFrame(left, text=" 该容器的子格 ", padding=4)
+        gf.pack(fill="x", pady=(6, 0))
+        gcols = ("gid", "size", "count")
+        gheads = {"gid": "子格", "size": "尺寸 (宽×高)", "count": "物品数"}
+        self.cont_grid_tree = ttk.Treeview(gf, columns=gcols, show="headings", height=7)
+        for c in gcols:
+            self.cont_grid_tree.heading(c, text=gheads[c])
+            self.cont_grid_tree.column(c, width=110, anchor="w")
+        self.cont_grid_tree.pack(fill="x")
+        self.cont_grid_tree.bind("<<TreeviewSelect>>", lambda e: self._on_grid_select())
+
+        right = ttk.Frame(pane)
+        pane.add(right, weight=5)
+        self.cont_canvas = tk.Canvas(right, bg="#ffffff", width=580, height=430,
+                                     highlightthickness=1, highlightbackground="#cccccc")
+        self.cont_canvas.pack(fill="both", expand=True)
+        ctrl = ttk.LabelFrame(right, text=" 修改选中子格 / 容器外层占格 ", padding=6)
+        ctrl.pack(fill="x", pady=(6, 0))
+        self.cont_w = tk.StringVar(value="1")
+        self.cont_h = tk.StringVar(value="1")
+        ttk.Label(ctrl, text="子格 宽：").grid(row=0, column=0, sticky="w")
+        ttk.Spinbox(ctrl, from_=1, to=core.MAX_CONTAINER_GRID, width=6,
+                    textvariable=self.cont_w).grid(row=0, column=1)
+        ttk.Label(ctrl, text="高：").grid(row=0, column=2, sticky="w", padx=(6, 0))
+        ttk.Spinbox(ctrl, from_=1, to=core.MAX_CONTAINER_GRID, width=6,
+                    textvariable=self.cont_h).grid(row=0, column=3)
+        ttk.Button(ctrl, text="应用子格尺寸", command=self._apply_container_grid).grid(
+            row=0, column=4, padx=8)
+        ttk.Label(ctrl, text="（放不下原有物品时会拒绝并回滚）",
+                  foreground="#777777").grid(row=0, column=5, sticky="w")
+        self.cont_ow = tk.StringVar(value="1")
+        self.cont_oh = tk.StringVar(value="1")
+        ttk.Label(ctrl, text="外层占格 宽：").grid(row=1, column=0, sticky="w", pady=(6, 0))
+        ttk.Spinbox(ctrl, from_=1, to=12, width=6,
+                    textvariable=self.cont_ow).grid(row=1, column=1, pady=(6, 0))
+        ttk.Label(ctrl, text="高：").grid(row=1, column=2, sticky="w", padx=(6, 0), pady=(6, 0))
+        ttk.Spinbox(ctrl, from_=1, to=8, width=6,
+                    textvariable=self.cont_oh).grid(row=1, column=3, pady=(6, 0))
+        ttk.Button(ctrl, text="应用外层占格", command=self._apply_container_outer).grid(
+            row=1, column=4, padx=8, pady=(6, 0))
+        ttk.Label(ctrl, text="（=物品固有占格 contents.GridSize，同步仓库 rectSize）",
+                  foreground="#777777").grid(row=1, column=5, sticky="w", pady=(6, 0))
+        self.cont_status = tk.StringVar(value="尚未载入存档")
+        ttk.Label(right, textvariable=self.cont_status, foreground="#8a4b00",
+                  wraplength=760, justify="left").pack(fill="x", pady=(4, 0))
+
+    def _refresh_containers(self):
+        if not hasattr(self, "cont_tree"):
+            return
+        prev = self._selected_container_index()
+        self.containers = core.list_containers(self.data) if self.data else []
+        self.cont_tree.delete(*self.cont_tree.get_children())
+        for i, c in enumerate(self.containers):
+            self.cont_tree.insert("", "end", iid=str(i), values=(
+                c["label"], c["zh"] or c["key"],
+                "%d×%d" % (c["outer"][0], c["outer"][1]), len(c["grids"])))
+        if not self.containers:
+            self.cont_grid_tree.delete(*self.cont_grid_tree.get_children())
+            self.cont_canvas.delete("all")
+            self.cont_status.set("当前存档没有带子格的容器（或尚未载入存档）")
+            return
+        idx = prev if 0 <= prev < len(self.containers) else 0
+        self.cont_tree.selection_set(str(idx))
+        self.cont_tree.see(str(idx))
+        self._on_container_select()
+
+    def _selected_container_index(self) -> int:
+        if not hasattr(self, "cont_tree"):
+            return -1
+        sel = self.cont_tree.selection()
+        try:
+            return int(sel[0]) if sel else -1
+        except Exception:
+            return -1
+
+    def _selected_grid_index(self) -> int:
+        sel = self.cont_grid_tree.selection()
+        try:
+            return int(sel[0]) if sel else -1
+        except Exception:
+            return -1
+
+    def _on_container_select(self):
+        idx = self._selected_container_index()
+        self.cont_grid_tree.delete(*self.cont_grid_tree.get_children())
+        if not (0 <= idx < len(getattr(self, "containers", []))):
+            return
+        c = self.containers[idx]
+        for gi, g in enumerate(c["grids"]):
+            self.cont_grid_tree.insert("", "end", iid=str(gi), values=(
+                g["id"], "%d×%d" % (g["size"][0], g["size"][1]), g["count"]))
+        self.cont_ow.set(str(c["outer"][0]))
+        self.cont_oh.set(str(c["outer"][1]))
+        if c["grids"]:
+            self.cont_grid_tree.selection_set("0")
+            self.cont_grid_tree.see("0")
+            self._on_grid_select()
+        else:
+            self.cont_canvas.delete("all")
+
+    def _on_grid_select(self):
+        ci = self._selected_container_index()
+        gi = self._selected_grid_index()
+        if not (0 <= ci < len(getattr(self, "containers", []))):
+            return
+        c = self.containers[ci]
+        if not (0 <= gi < len(c["grids"])):
+            return
+        g = c["grids"][gi]
+        self.cont_w.set(str(g["size"][0]))
+        self.cont_h.set(str(g["size"][1]))
+        self._draw_container_grid(ci, gi)
+
+    def _draw_container_grid(self, ci: int, gi: int):
+        cv = self.cont_canvas
+        cv.delete("all")
+        c = self.containers[ci]
+        g = c["grids"][gi]
+        cs = core.get_container_grid(self.data, c["loc"], g["obj"], g["comp"])
+        if not cs:
+            return
+        gw, gh = int(cs["gridSize"][0]), int(cs["gridSize"][1])
+        cw = int(cv.winfo_width() or 580)
+        ch = int(cv.winfo_height() or 430)
+        if cw < 120:
+            cw, ch = 580, 430
+        pad_l, pad_t = 34, 34
+        cell = max(12, min(48, (cw - pad_l - 20) // max(1, gw),
+                           (ch - pad_t - 20) // max(1, gh)))
+        colors = ["#7fb3ff", "#ffb37f", "#8fd98f", "#e58fd9", "#ffd86b",
+                  "#7fd9d9", "#c4a6ff", "#ff9a9a"]
+        for y in range(gh):
+            for x in range(gw):
+                x0 = pad_l + x * cell
+                y0 = pad_t + y * cell
+                cv.create_rectangle(x0, y0, x0 + cell, y0 + cell,
+                                    outline="#dddddd", fill="#fafafa")
+        for x in range(gw):
+            cv.create_text(pad_l + x * cell + cell / 2, pad_t - 12, text=str(x),
+                           fill="#666666", font=("Consolas", 8))
+        for y in range(gh):
+            cv.create_text(pad_l - 12, pad_t + y * cell + cell / 2, text=str(y),
+                           fill="#666666", font=("Consolas", 8))
+        for i, it in enumerate(cs.get("items") or []):
+            try:
+                x, y = int(it["rectMin"][0]), int(it["rectMin"][1])
+                w, h = int(it["rectSize"][0]), int(it["rectSize"][1])
+            except Exception:
+                continue
+            st = it.get("contents") or {}
+            k, _, info = core._state_item_key(st)
+            label = info.get("zh") or k or "?"
+            bad = x < 0 or y < 0 or x + w > gw or y + h > gh
+            x0 = pad_l + x * cell
+            y0 = pad_t + y * cell
+            cv.create_rectangle(
+                x0 + 1, y0 + 1, x0 + w * cell - 1, y0 + h * cell - 1,
+                fill="#ffcccc" if bad else colors[i % len(colors)],
+                outline="#b00000" if bad else "#444444", width=2 if bad else 1)
+            cv.create_text(x0 + w * cell / 2, y0 + h * cell / 2,
+                           text="%s\n%d×%d" % (label, w, h),
+                           font=("Microsoft YaHei UI", 8),
+                           width=max(20, w * cell - 4))
+        self.cont_status.set("预览：%s ｜ %s ｜ 子格 %s：%d×%d，%d 件物品（红色=越界/冲突）" % (
+            c["label"], c["zh"] or c["key"], g["id"], gw, gh,
+            len(cs.get("items") or [])))
+
+    def _apply_container_grid(self):
+        if not self.data:
+            messagebox.showinfo("提示", "请先载入存档")
+            return
+        ci, gi = self._selected_container_index(), self._selected_grid_index()
+        if ci < 0 or gi < 0:
+            messagebox.showinfo("提示", "请先选中一个容器和子格")
+            return
+        c = self.containers[ci]
+        g = c["grids"][gi]
+        try:
+            w, h = int(self.cont_w.get()), int(self.cont_h.get())
+        except ValueError:
+            messagebox.showerror("输入错误", "子格宽高必须是整数")
+            return
+        r = core.set_container_grid_size(self.data, c["loc"], g["obj"], g["comp"], w, h)
+        if not r.get("ok"):
+            messagebox.showwarning("无法修改", r.get("error") or "修改失败")
+            return
+        self._mark_save_dirty([c["file"]], "容器子格已修改")
+        self.log("容器 %s / %s 子格：%d×%d → %d×%d（重排 %d 件）" % (
+            c["label"], g["id"], r["old"][0], r["old"][1], w, h, r.get("moved", 0)))
+
+    def _apply_container_outer(self):
+        if not self.data:
+            messagebox.showinfo("提示", "请先载入存档")
+            return
+        ci = self._selected_container_index()
+        if ci < 0:
+            messagebox.showinfo("提示", "请先选中一个容器")
+            return
+        c = self.containers[ci]
+        try:
+            w, h = int(self.cont_ow.get()), int(self.cont_oh.get())
+        except ValueError:
+            messagebox.showerror("输入错误", "外层占格宽高必须是整数")
+            return
+        r = core.resize_item_in_save(self.data, c["loc"], w, h)
+        if not r.get("ok"):
+            messagebox.showwarning("无法修改", r.get("error") or "修改失败")
+            return
+        self._mark_save_dirty([r["file"]], "物品占格已修改")
+        self.log("容器 %s 外层占格：%d×%d → %d×%d" % (
+            c["label"], r["old"][0], r["old"][1], w, h))
+
+    # ------------------------------------------------------------ 物品属性 / 批量页（v0.5.0）
+
+    def _build_itemprops(self):
+        top = ttk.Frame(self.tab_itemprops)
+        top.pack(fill="x", padx=6, pady=6)
+        ttk.Label(top, text="来源：", font=FONT_B).pack(side="left")
+        self.props_mode = tk.StringVar(value="save")
+        ttk.Radiobutton(top, text="当前存档中的物品", value="save",
+                        variable=self.props_mode, command=self._refresh_itemprops).pack(side="left")
+        ttk.Radiobutton(top, text="完整物品表（%d 条）" % len(core.load_item_catalog()),
+                        value="catalog", variable=self.props_mode,
+                        command=self._refresh_itemprops).pack(side="left", padx=(6, 0))
+        ttk.Label(top, text="筛选：").pack(side="left", padx=(12, 0))
+        self.props_kw = tk.StringVar()
+        ttk.Entry(top, textvariable=self.props_kw, width=24).pack(side="left")
+        self.props_kw.trace_add("write", lambda *_: self._refresh_itemprops())
+        ttk.Button(top, text="刷新", command=self._refresh_itemprops).pack(side="left", padx=6)
+        ttk.Label(top, text="Ctrl / Shift 可多选", foreground="#777777").pack(side="left")
+
+        mid = ttk.Frame(self.tab_itemprops)
+        mid.pack(fill="both", expand=True, padx=6)
+        cols = ("key", "zh", "count", "override")
+        heads = {"key": "AssetKey", "zh": "物品名", "count": "存档中数量", "override": "当前属性覆盖"}
+        widths = {"key": 230, "zh": 250, "count": 85, "override": 320}
+        self.props_tree = ttk.Treeview(mid, columns=cols, show="headings", height=12,
+                                       selectmode="extended")
+        for c in cols:
+            self.props_tree.heading(c, text=heads[c])
+            self.props_tree.column(c, width=widths[c], anchor="w")
+        sb = ttk.Scrollbar(mid, orient="vertical", command=self.props_tree.yview)
+        self.props_tree.configure(yscrollcommand=sb.set)
+        sb.pack(side="right", fill="y")
+        self.props_tree.pack(side="left", fill="both", expand=True)
+        self.props_tree.bind("<<TreeviewSelect>>", lambda e: self._on_props_select())
+
+        ed = ttk.LabelFrame(self.tab_itemprops, text=" 修改选中物品（可多选） ", padding=6)
+        ed.pack(fill="x", padx=6, pady=6)
+        self.ov_w = tk.StringVar()
+        self.ov_h = tk.StringVar()
+        ttk.Label(ed, text="固有占格 宽：").grid(row=0, column=0, sticky="w")
+        ttk.Entry(ed, textvariable=self.ov_w, width=5).grid(row=0, column=1)
+        ttk.Label(ed, text="高：").grid(row=0, column=2, sticky="w", padx=(4, 0))
+        ttk.Entry(ed, textvariable=self.ov_h, width=5).grid(row=0, column=3)
+        ttk.Label(ed, text="（留空=不改；例 1×2 填 1 和 2）",
+                  foreground="#777777").grid(row=0, column=4, sticky="w", padx=(4, 12))
+        self.ov_pocket = tk.StringVar(value="不改")
+        ttk.Label(ed, text="口袋档位 pocketSize：").grid(row=0, column=5, sticky="w")
+        ttk.Combobox(
+            ed, textvariable=self.ov_pocket, state="readonly", width=20,
+            values=["不改"] + [core.POCKET_SIZE_LABELS[k]
+                               for k in sorted(core.POCKET_SIZE_LABELS)]
+        ).grid(row=0, column=6, sticky="w")
+
+        self.ov_allow_pocket = tk.StringVar(value="不改")
+        self.ov_allow_harness = tk.StringVar(value="不改")
+        self.ov_allow_spawn_lock = tk.StringVar(value="不改")
+        opts = ["不改", "允许(1)", "禁止(0)"]
+        for col, (txt, var) in enumerate([
+                ("允许放口袋 allowPocket：", self.ov_allow_pocket),
+                ("允许挂载 allowHarness：", self.ov_allow_harness),
+                ("允许锁定 allowSpawnLock：", self.ov_allow_spawn_lock)]):
+            ttk.Label(ed, text=txt).grid(row=1, column=col * 2, sticky="w", pady=(6, 0))
+            ttk.Combobox(ed, textvariable=var, state="readonly", width=10,
+                         values=opts).grid(row=1, column=col * 2 + 1, sticky="w", pady=(6, 0))
+
+        self.ov_apply_save = tk.BooleanVar(value=True)
+        self.ov_apply_game = tk.BooleanVar(value=False)
+        ttk.Checkbutton(ed, text="写入当前存档已有实例（占格 + 自动重排）",
+                        variable=self.ov_apply_save).grid(
+            row=2, column=0, columnspan=3, sticky="w", pady=(6, 0))
+        ttk.Checkbutton(ed, text="写入游戏数据补丁（改 hdog 的 ItemStorableDef，需重启游戏）",
+                        variable=self.ov_apply_game).grid(
+            row=2, column=3, columnspan=4, sticky="w", pady=(6, 0))
+        btns = ttk.Frame(ed)
+        btns.grid(row=3, column=0, columnspan=8, sticky="w", pady=(8, 0))
+        ttk.Button(btns, text="应用到选中物品", command=self._apply_props).pack(side="left")
+        ttk.Button(btns, text="清除选中覆盖", command=self._clear_props).pack(side="left", padx=6)
+        ttk.Button(btns, text="游戏数据补丁…", command=self._open_game_patch_dialog).pack(side="left", padx=6)
+        self.props_status = tk.StringVar(value="")
+        ttk.Label(ed, textvariable=self.props_status, foreground="#8a4b00",
+                  wraplength=1000, justify="left").grid(
+            row=4, column=0, columnspan=8, sticky="w", pady=(4, 0))
+        ttk.Label(self.tab_itemprops,
+                  text="说明：占格 / 口袋档位等静态属性默认存在游戏资源 ItemStorableDef 里，存档只保存每个实例的占格。"
+                       "勾「写入当前存档」只改已有实例；勾「写入游戏数据补丁」对所有实例（含以后新获得的）生效。",
+                  foreground="#777777", wraplength=1100, justify="left").pack(fill="x", padx=6, pady=(0, 6))
+
+    def _selected_prop_keys(self) -> list[str]:
+        if not hasattr(self, "props_tree"):
+            return []
+        out = []
+        for iid in self.props_tree.selection():
+            try:
+                out.append(self.props_rows[int(iid)]["key"])
+            except Exception:
+                pass
+        return out
+
+    def _refresh_itemprops(self):
+        if not hasattr(self, "props_tree"):
+            return
+        prev = set(self._selected_prop_keys())
+        kw = (self.props_kw.get() if hasattr(self, "props_kw") else "").strip().lower()
+        mode = self.props_mode.get() if hasattr(self, "props_mode") else "save"
+        overrides = core.get_item_overrides(self.ud)
+        counts = core.count_save_items(self.data) if self.data else {}
+        rows = []
+        if mode == "save":
+            for key, n in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0])):
+                it = core.item_by_ref(key) or {}
+                rows.append({"key": key, "zh": it.get("zh") or it.get("en") or "",
+                             "en": it.get("en") or "", "count": n})
+        else:
+            for it in core.load_item_catalog():
+                rows.append({"key": it["key"], "zh": it.get("zh") or it.get("en") or "",
+                             "en": it.get("en") or "", "count": counts.get(it["key"], 0)})
+        if kw:
+            rows = [r for r in rows
+                    if kw in r["key"].lower() or kw in (r["zh"] or "").lower()
+                    or kw in (r.get("en") or "").lower()]
+        self.props_rows = rows
+        self.props_tree.delete(*self.props_tree.get_children())
+        for i, r in enumerate(rows):
+            ov = overrides.get(r["key"]) or {}
+            self.props_tree.insert("", "end", iid=str(i), values=(
+                r["key"], r["zh"], r["count"], core.override_summary(ov) or "—"))
+        for i, r in enumerate(rows):
+            if r["key"] in prev:
+                self.props_tree.selection_add(str(i))
+        self.props_status.set("列表 %d 条；已保存属性覆盖 %d 件" % (len(rows), len(overrides)))
+
+    @staticmethod
+    def _set_combo(var, val):
+        if val is None:
+            var.set("不改")
+        else:
+            var.set("允许(1)" if int(val) == 1 else "禁止(0)")
+
+    @staticmethod
+    def _combo_val(var):
+        v = var.get()
+        if v == "允许(1)":
+            return 1
+        if v == "禁止(0)":
+            return 0
+        return None
+
+    def _on_props_select(self):
+        keys = self._selected_prop_keys()
+        if not keys:
+            return
+        ov = core.get_item_overrides(self.ud).get(keys[0]) or {}
+        gs = ov.get("gridSize") or []
+        self.ov_w.set(str(gs[0]) if len(gs) == 2 else "")
+        self.ov_h.set(str(gs[1]) if len(gs) == 2 else "")
+        self.ov_pocket.set(core.POCKET_SIZE_LABELS.get(ov.get("pocketSize"), "不改")
+                           if "pocketSize" in ov else "不改")
+        self._set_combo(self.ov_allow_pocket, ov.get("allowPocket"))
+        self._set_combo(self.ov_allow_harness, ov.get("allowHarness"))
+        self._set_combo(self.ov_allow_spawn_lock, ov.get("allowSpawnLock"))
+
+    def _collect_prop_fields(self):
+        w_s, h_s = self.ov_w.get().strip(), self.ov_h.get().strip()
+        fields = {}
+        if w_s or h_s:
+            try:
+                w, h = int(w_s), int(h_s)
+                if not (1 <= w <= core.MAX_ITEM_GRID and 1 <= h <= core.MAX_ITEM_GRID):
+                    raise ValueError
+            except ValueError:
+                messagebox.showerror(
+                    "输入错误", "固有占格宽高必须同时填写，且为 1~%d 的整数" % core.MAX_ITEM_GRID)
+                return None
+            fields["gridSize"] = [w, h]
+        pv = self.ov_pocket.get()
+        if pv != "不改":
+            try:
+                fields["pocketSize"] = int(pv.split(" ", 1)[0])
+            except Exception:
+                pass
+        for name, var in (("allowPocket", self.ov_allow_pocket),
+                          ("allowHarness", self.ov_allow_harness),
+                          ("allowSpawnLock", self.ov_allow_spawn_lock)):
+            v = self._combo_val(var)
+            if v is not None:
+                fields[name] = v
+        if not fields:
+            messagebox.showinfo("提示", "请至少填写或选择一项要修改的属性")
+            return None
+        return fields
+
+    def _apply_props(self):
+        if not self.data:
+            messagebox.showinfo("提示", "请先载入存档")
+            return
+        keys = self._selected_prop_keys()
+        if not keys:
+            messagebox.showinfo("提示", "请先在列表中选中物品（可多选）")
+            return
+        fields = self._collect_prop_fields()
+        if fields is None:
+            return
+        for k in keys:
+            core.set_item_override(self.ud, k, fields)
+        core.save_user_data(self.ud, self.ud_path)
+        self.log("已保存 %d 件物品的属性覆盖：%s" % (
+            len(keys), core.override_summary(fields) or "（空）"))
+        if self.ov_apply_save.get():
+            r = core.apply_item_overrides_to_save(
+                self.data, core.get_item_overrides(self.ud), keys=keys)
+            if r["updated"] or r["spilled"]:
+                self._mark_save_dirty(r["files"], "物品属性已写入存档")
+            self.log("存档写入：更新 %d 个实例，顺延 %d 个槽位%s" % (
+                r["updated"], r["spilled"],
+                ("；注意：" + "；".join(r["issues"][:4])) if r["issues"] else ""))
+            if r["issues"]:
+                messagebox.showwarning("部分物品放不下", "\n".join(r["issues"][:8]))
+            if not r["updated"] and "gridSize" in fields:
+                self.log("（存档里没有找到这些物品的现有实例；可勾选「写入游戏数据补丁」影响以后新获得的物品）")
+        if self.ov_apply_game.get():
+            self._run_game_patch("apply")
+        self._refresh_itemprops()
+
+    def _clear_props(self):
+        keys = self._selected_prop_keys()
+        if not keys:
+            messagebox.showinfo("提示", "请先选中物品")
+            return
+        n = sum(1 for k in keys if core.clear_item_override(self.ud, k))
+        core.save_user_data(self.ud, self.ud_path)
+        self.log("已清除 %d 件物品的属性覆盖（不会自动还原已写入的存档实例或游戏数据）" % n)
+        self._refresh_itemprops()
+
+    # ------------------------------------------------------------ 游戏数据补丁（ItemStorableDef）
+
+    def _patcher_path(self) -> str:
+        return os.path.join(core.BASE_DIR, "tools", "game_storable_patcher.py")
+
+    def _manifest_path(self) -> str:
+        return os.path.join(core.BASE_DIR, "game_patch_manifest.json")
+
+    def _resolve_hdog(self, path: str | None = None) -> str:
+        p = (path or (self.ud.get("settings") or {}).get("hdog_path") or "").strip()
+        if p and os.path.isfile(p):
+            return p
+        cands = core.guess_hdog_paths(self.cfg)
+        return cands[0] if cands else ""
+
+    def _patcher_python(self) -> list[str]:
+        """选一个能 import UnityPy 的解释器（缓存结果）。
+
+        主程序本身零依赖，可能跑在没有 UnityPy 的 Python 里；补丁器 / 物品表
+        生成器需要 UnityPy，因此按「当前解释器 → py -3.10/3.11/3.12 → python」
+        逐个探测。
+        """
+        cache = getattr(self, "_patcher_py_cache", None)
+        if cache:
+            return cache
+        cands = [[sys.executable], ["py", "-3.10"], ["py", "-3.11"],
+                 ["py", "-3.12"], ["python"]]
+        for cmd in cands:
+            try:
+                r = subprocess.run(cmd + ["-c", "import UnityPy"],
+                                   capture_output=True, timeout=30)
+                if r.returncode == 0:
+                    self._patcher_py_cache = cmd
+                    return cmd
+            except Exception:
+                continue
+        self._patcher_py_cache = [sys.executable]
+        return self._patcher_py_cache
+
+    def _run_patcher(self, args: list[str], log_fn=None, timeout: int = 900):
+        if not os.path.isfile(self._patcher_path()):
+            msg = "找不到补丁器：" + self._patcher_path()
+            if log_fn:
+                log_fn(msg)
+            self.log(msg)
+            return 1, msg
+        cmd = self._patcher_python() + [self._patcher_path()] + list(args)
+        try:
+            r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8",
+                               errors="replace", timeout=timeout)
+            out = (r.stdout or "") + (r.stderr or "")
+            code = r.returncode
+        except Exception as e:
+            out = "执行失败：" + str(e)
+            code = 1
+        if log_fn:
+            log_fn(out)
+        tail = [ln for ln in out.strip().splitlines() if ln.strip()]
+        if tail:
+            self.log("游戏数据补丁：" + tail[-1])
+        return code, out
+
+    def _run_game_patch(self, action: str, hdog: str | None = None, log_fn=None) -> int:
+        hdog = hdog or self._resolve_hdog()
+        if not hdog or not os.path.isfile(hdog):
+            messagebox.showinfo("提示", "未找到 footlong.base.hdog。\n请点「游戏数据补丁…」手动选择游戏目录里的 hdog。")
+            return 1
+        manifest = self._manifest_path()
+        if action == "apply":
+            ov = core.get_item_overrides(self.ud)
+            if not ov:
+                messagebox.showinfo("提示", "当前没有属性覆盖。请先在上方选中物品、填写属性并应用。")
+                return 1
+            tmp = os.path.join(core.BASE_DIR, "_game_overrides_tmp.json")
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(ov, f, ensure_ascii=False, indent=1)
+            try:
+                return self._run_patcher(
+                    ["apply", hdog, "--overrides", tmp, "--manifest", manifest],
+                    log_fn=log_fn)[0]
+            finally:
+                try:
+                    os.remove(tmp)
+                except OSError:
+                    pass
+        if action == "restore":
+            return self._run_patcher(
+                ["restore", hdog, "--manifest", manifest], log_fn=log_fn)[0]
+        return self._run_patcher(["status", "--manifest", manifest], log_fn=log_fn)[0]
+
+    def _open_game_patch_dialog(self):
+        dlg = tk.Toplevel(self.root)
+        dlg.title("游戏数据补丁（ItemStorableDef）")
+        dlg.geometry("900x640")
+        dlg.transient(self.root)
+        ttk.Label(dlg, text="目标 hdog（footlong.base.hdog）：").pack(anchor="w", padx=10, pady=(10, 2))
+        row = ttk.Frame(dlg)
+        row.pack(fill="x", padx=10)
+        hv = tk.StringVar(value=self._resolve_hdog())
+        ttk.Entry(row, textvariable=hv, font=FONT_MONO).pack(side="left", fill="x", expand=True)
+        def browse():
+            p = filedialog.askopenfilename(title="选择 footlong.base.hdog",
+                                           filetypes=[("HDOG 资源包", "*.hdog"), ("所有文件", "*.*")])
+            if p:
+                hv.set(p)
+        def auto():
+            cands = core.guess_hdog_paths(self.cfg)
+            if cands:
+                hv.set(cands[0])
+                log("自动找到：" + cands[0])
+            else:
+                log("未自动找到，请手动浏览选择")
+        ttk.Button(row, text="自动查找", command=auto).pack(side="left", padx=4)
+        ttk.Button(row, text="浏览…", command=browse).pack(side="left")
+        ttk.Label(dlg, text="说明：补丁会改写游戏资源第 0 块根包的 ItemStorableDef（占格 / 口袋档位 / 允许口袋 / 允许挂载 / 允许锁定）。"
+                            "首次应用会自动备份原 hdog（同目录 *.h3vr2orig.bak），可一键还原；请先退出游戏再打补丁，改完重启游戏生效。",
+                  foreground="#8a4b00", wraplength=860, justify="left").pack(anchor="w", padx=10, pady=6)
+        txt = scrolledtext.ScrolledText(dlg, height=22, font=FONT_MONO, state="disabled")
+        txt.pack(fill="both", expand=True, padx=10, pady=4)
+        def log(s):
+            txt.configure(state="normal")
+            txt.insert("end", (s or "").rstrip() + "\n")
+            txt.see("end")
+            txt.configure(state="disabled")
+        def save_path():
+            p = hv.get().strip()
+            if p:
+                self.ud.setdefault("settings", {})["hdog_path"] = p
+                core.save_user_data(self.ud, self.ud_path)
+        def do_apply():
+            if not hv.get().strip() or not os.path.isfile(hv.get().strip()):
+                messagebox.showerror("路径错误", "请选择存在的 footlong.base.hdog", parent=dlg)
+                return
+            if not messagebox.askyesno(
+                    "确认修改游戏数据",
+                    "将修改游戏资源文件：\n%s\n\n首次会先备份原文件；确认继续？\n（请确保游戏已退出）" % hv.get().strip(),
+                    parent=dlg):
+                return
+            save_path()
+            log("—— 应用属性覆盖 ——")
+            self._run_game_patch("apply", hv.get().strip(), log_fn=log)
+        def do_restore():
+            if not messagebox.askyesno("确认还原", "用原始备份还原 hdog？", parent=dlg):
+                return
+            log("—— 还原原始 hdog ——")
+            self._run_game_patch("restore", hv.get().strip() or None, log_fn=log)
+        def do_status():
+            log("—— 补丁状态 ——")
+            self._run_game_patch("status", hv.get().strip() or None, log_fn=log)
+        bar = ttk.Frame(dlg)
+        bar.pack(fill="x", padx=10, pady=8)
+        ttk.Button(bar, text="应用全部覆盖到游戏数据", command=do_apply).pack(side="left")
+        ttk.Button(bar, text="查看补丁状态", command=do_status).pack(side="left", padx=6)
+        ttk.Button(bar, text="还原原始 hdog", command=do_restore).pack(side="left", padx=6)
+        ttk.Button(bar, text="关闭", command=dlg.destroy).pack(side="right")
+        ov = core.get_item_overrides(self.ud)
+        log("当前已保存 %d 件物品覆盖：" % len(ov))
+        for k, v in list(ov.items())[:30]:
+            log("  %-34s %s" % (k, core.override_summary(v)))
 
     # ------------------------------------------------------------ 收藏与预设页
     def _build_favorites(self):

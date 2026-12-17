@@ -26,3 +26,9 @@ _verify/
 .vscode/
 Thumbs.db
 desktop.ini
+
+# 本地工作区数据（含本机路径记忆，不入库）
+.workbuddy-ai/
+_game_overrides_tmp.json
+game_patch_manifest.json
+*.h3vr2orig.bak

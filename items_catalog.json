@@ -1,13 +1,13 @@
 {
- "generated": "v0.4.0（合并 20261119E 新版资源新增 18 件物品）",
+ "generated": "item_catalog_builder v1.0",
  "source": {
   "items": "游戏资源内 ItemSpawnerDef 定义（含 20261119E 新版 SCAR 等 18 件）",
   "translations": "物品中文名对照表（新物品中文名取新版资源内已汉化名）",
   "refs": "游戏资源字符串 + 存档内真实物品引用",
   "note": "新物品真实引用由 item_catalog_builder.py 从根包 extref 扫描确认；Reflex_MicroT2 使用 /Item/ 命名空间，其余为根级引用。"
  },
- "count": 684,
- "verified_count": 669,
+ "count": 720,
+ "verified_count": 705,
  "items": [
   {
    "key": "CoachGun12g",
@@ -4267,7 +4267,7 @@
    "zh": "USAS-12 10发 弹匣",
    "type": 2,
    "hidden": 0,
-   "category": "",
+   "category": "RoundContainers",
    "folders": [],
    "ref": "extref://footlong.base/USAS12_BoxMagazine",
    "ref_alt": null,
@@ -5981,7 +5981,7 @@
    "zh": "USAS-12 20发 弹鼓",
    "type": 2,
    "hidden": 0,
-   "category": "",
+   "category": "RoundContainers",
    "folders": [],
    "ref": "extref://footlong.base/USAS12_DrumMagazine",
    "ref_alt": null,
@@ -9287,6 +9287,482 @@
     "extref://footlong.base/ItemSpawnerFolder/Firearms/Rifle/SelectFireRifle"
    ],
    "ref": "extref://footlong.base/SCARL_CQC",
+   "ref_alt": null,
+   "verified": true
+  },
+  {
+   "key": "Squornament_Pattern03_Color1",
+   "en": "香肠挂饰（日芒）",
+   "zh": "香肠挂饰（日芒）",
+   "type": 128,
+   "hidden": 1,
+   "category": "",
+   "folders": [],
+   "ref": "extref://footlong.base/Squornament_Pattern03_Color1",
+   "ref_alt": null,
+   "verified": true
+  },
+  {
+   "key": "PCG_Dstr_SquillinderB",
+   "en": "小号香肠圆筒",
+   "zh": "小号香肠圆筒",
+   "type": 144,
+   "hidden": 0,
+   "category": "Props",
+   "folders": [
+    "extref://footlong.base/ItemSpawnerFolder/Props"
+   ],
+   "ref": "extref://footlong.base/Item/PCG_Dstr_SquillinderB",
+   "ref_alt": null,
+   "verified": true
+  },
+  {
+   "key": "Adapter_PistolRailBridge",
+   "en": "手枪瞄具三联导轨",
+   "zh": "手枪瞄具三联导轨",
+   "type": 8,
+   "hidden": 0,
+   "category": "Attachments",
+   "folders": [
+    "extref://footlong.base/ItemSpawnerFolder/Attachments/RailAdapter"
+   ],
+   "ref": "extref://footlong.base/Adapter_PistolRailBridge",
+   "ref_alt": null,
+   "verified": true
+  },
+  {
+   "key": "TreeTopper_Horseshoe",
+   "en": "马蹄铁树顶饰",
+   "zh": "马蹄铁树顶饰",
+   "type": 128,
+   "hidden": 1,
+   "category": "",
+   "folders": [],
+   "ref": "extref://footlong.base/TreeTopper_Horseshoe",
+   "ref_alt": null,
+   "verified": true
+  },
+  {
+   "key": "Magazine_PM_30rd_FDE",
+   "en": "STANAG Polymag 30发 沙色",
+   "zh": "STANAG Polymag 30发 沙色",
+   "type": 2,
+   "hidden": 0,
+   "category": "RoundContainers",
+   "folders": [
+    "extref://footlong.base/ItemSpawnerFolder/RoundContainers/Magazine"
+   ],
+   "ref": "extref://footlong.base/Magazine_PM_30rd_FDE",
+   "ref_alt": null,
+   "verified": true
+  },
+  {
+   "key": "Squornament_Pattern02_Color1",
+   "en": "香肠挂饰（肉诞节毛衣）",
+   "zh": "香肠挂饰（肉诞节毛衣）",
+   "type": 128,
+   "hidden": 1,
+   "category": "",
+   "folders": [],
+   "ref": "extref://footlong.base/Squornament_Pattern02_Color1",
+   "ref_alt": null,
+   "verified": true
+  },
+  {
+   "key": "Magazine_USGI_30rd",
+   "en": "STANAG USGI 30发",
+   "zh": "STANAG USGI 30发",
+   "type": 2,
+   "hidden": 0,
+   "category": "RoundContainers",
+   "folders": [
+    "extref://footlong.base/ItemSpawnerFolder/RoundContainers/Magazine"
+   ],
+   "ref": "extref://footlong.base/Magazine_USGI_30rd",
+   "ref_alt": null,
+   "verified": true
+  },
+  {
+   "key": "Squlb_Red",
+   "en": "香肠灯泡（红色）",
+   "zh": "香肠灯泡（红色）",
+   "type": 128,
+   "hidden": 1,
+   "category": "",
+   "folders": [],
+   "ref": "extref://footlong.base/Squlb_Red",
+   "ref_alt": null,
+   "verified": true
+  },
+  {
+   "key": "Bayonet_Trapdoor1884",
+   "en": "Trapdoor 1884 刺刀",
+   "zh": "Trapdoor 1884 刺刀",
+   "type": 40,
+   "hidden": 0,
+   "category": "Attachments",
+   "folders": [
+    "extref://footlong.base/ItemSpawnerFolder/Attachments/Bayonet",
+    "extref://footlong.base/ItemSpawnerFolder/MeleeWeapons/Bayonet"
+   ],
+   "ref": "extref://footlong.base/Bayonet_Trapdoor1884",
+   "ref_alt": null,
+   "verified": true
+  },
+  {
+   "key": "Adapter_PistolRailHalf",
+   "en": "手枪瞄具长导轨",
+   "zh": "手枪瞄具长导轨",
+   "type": 8,
+   "hidden": 0,
+   "category": "Attachments",
+   "folders": [
+    "extref://footlong.base/ItemSpawnerFolder/Attachments/RailAdapter"
+   ],
+   "ref": "extref://footlong.base/Adapter_PistolRailHalf",
+   "ref_alt": null,
+   "verified": true
+  },
+  {
+   "key": "Magazine_PM_30rd",
+   "en": "STANAG Polymag 30发",
+   "zh": "STANAG Polymag 30发",
+   "type": 2,
+   "hidden": 0,
+   "category": "RoundContainers",
+   "folders": [
+    "extref://footlong.base/ItemSpawnerFolder/RoundContainers/Magazine"
+   ],
+   "ref": "extref://footlong.base/Magazine_PM_30rd",
+   "ref_alt": null,
+   "verified": true
+  },
+  {
+   "key": "Squornament_Pattern00_White",
+   "en": "香肠挂饰（白色）",
+   "zh": "香肠挂饰（白色）",
+   "type": 128,
+   "hidden": 1,
+   "category": "",
+   "folders": [],
+   "ref": "extref://footlong.base/Squornament_Pattern00_White",
+   "ref_alt": null,
+   "verified": true
+  },
+  {
+   "key": "PCG_Dstr_JerryCan",
+   "en": "便携油桶",
+   "zh": "便携油桶",
+   "type": 144,
+   "hidden": 0,
+   "category": "Props",
+   "folders": [
+    "extref://footlong.base/ItemSpawnerFolder/Props"
+   ],
+   "ref": "extref://footlong.base/Item/PCG_Dstr_JerryCan",
+   "ref_alt": null,
+   "verified": true
+  },
+  {
+   "key": "PCG_Dstr_FuelCellA",
+   "en": "燃料电池",
+   "zh": "燃料电池",
+   "type": 144,
+   "hidden": 0,
+   "category": "Props",
+   "folders": [
+    "extref://footlong.base/ItemSpawnerFolder/Props"
+   ],
+   "ref": "extref://footlong.base/Item/PCG_Dstr_FuelCellA",
+   "ref_alt": null,
+   "verified": true
+  },
+  {
+   "key": "Magazine_PMWindow_30rd_FDE",
+   "en": "STANAG Polymag Window 30发 沙色",
+   "zh": "STANAG Polymag Window 30发 沙色",
+   "type": 2,
+   "hidden": 0,
+   "category": "RoundContainers",
+   "folders": [
+    "extref://footlong.base/ItemSpawnerFolder/RoundContainers/Magazine"
+   ],
+   "ref": "extref://footlong.base/Magazine_PMWindow_30rd_FDE",
+   "ref_alt": null,
+   "verified": true
+  },
+  {
+   "key": "PCG_Dstr_SquillinderA",
+   "en": "大号香肠圆筒",
+   "zh": "大号香肠圆筒",
+   "type": 144,
+   "hidden": 0,
+   "category": "Props",
+   "folders": [
+    "extref://footlong.base/ItemSpawnerFolder/Props"
+   ],
+   "ref": "extref://footlong.base/Item/PCG_Dstr_SquillinderA",
+   "ref_alt": null,
+   "verified": true
+  },
+  {
+   "key": "Bayonet_M1917",
+   "en": "M1917 刺刀",
+   "zh": "M1917 刺刀",
+   "type": 40,
+   "hidden": 0,
+   "category": "Attachments",
+   "folders": [
+    "extref://footlong.base/ItemSpawnerFolder/Attachments/Bayonet",
+    "extref://footlong.base/ItemSpawnerFolder/MeleeWeapons/Bayonet"
+   ],
+   "ref": "extref://footlong.base/Bayonet_M1917",
+   "ref_alt": null,
+   "verified": true
+  },
+  {
+   "key": "TreeTopper_Handgrenade",
+   "en": "手榴弹树顶饰",
+   "zh": "手榴弹树顶饰",
+   "type": 128,
+   "hidden": 1,
+   "category": "",
+   "folders": [],
+   "ref": "extref://footlong.base/TreeTopper_Handgrenade",
+   "ref_alt": null,
+   "verified": true
+  },
+  {
+   "key": "PCG_Dstr_Squarrel",
+   "en": "香肠桶",
+   "zh": "香肠桶",
+   "type": 144,
+   "hidden": 0,
+   "category": "Props",
+   "folders": [
+    "extref://footlong.base/ItemSpawnerFolder/Props"
+   ],
+   "ref": "extref://footlong.base/Item/PCG_Dstr_Squarrel",
+   "ref_alt": null,
+   "verified": true
+  },
+  {
+   "key": "Magazine_PM_40rd",
+   "en": "STANAG Polymag 40发",
+   "zh": "STANAG Polymag 40发",
+   "type": 2,
+   "hidden": 0,
+   "category": "RoundContainers",
+   "folders": [
+    "extref://footlong.base/ItemSpawnerFolder/RoundContainers/Magazine"
+   ],
+   "ref": "extref://footlong.base/Magazine_PM_40rd",
+   "ref_alt": null,
+   "verified": true
+  },
+  {
+   "key": "PCG_Dstr_FireExaggerator",
+   "en": "火焰增强器",
+   "zh": "火焰增强器",
+   "type": 144,
+   "hidden": 0,
+   "category": "Props",
+   "folders": [
+    "extref://footlong.base/ItemSpawnerFolder/Props"
+   ],
+   "ref": "extref://footlong.base/Item/PCG_Dstr_FireExaggerator",
+   "ref_alt": null,
+   "verified": true
+  },
+  {
+   "key": "TreeTopper_Hotdog",
+   "en": "热狗树顶饰",
+   "zh": "热狗树顶饰",
+   "type": 128,
+   "hidden": 1,
+   "category": "",
+   "folders": [],
+   "ref": "extref://footlong.base/TreeTopper_Hotdog",
+   "ref_alt": null,
+   "verified": true
+  },
+  {
+   "key": "Squornament_Pattern05_Color1",
+   "en": "香肠挂饰（条纹）",
+   "zh": "香肠挂饰（条纹）",
+   "type": 128,
+   "hidden": 1,
+   "category": "",
+   "folders": [],
+   "ref": "extref://footlong.base/Squornament_Pattern05_Color1",
+   "ref_alt": null,
+   "verified": true
+  },
+  {
+   "key": "Squornament_Pattern04_Color1",
+   "en": "香肠挂饰（格纹）",
+   "zh": "香肠挂饰（格纹）",
+   "type": 128,
+   "hidden": 1,
+   "category": "",
+   "folders": [],
+   "ref": "extref://footlong.base/Squornament_Pattern04_Color1",
+   "ref_alt": null,
+   "verified": true
+  },
+  {
+   "key": "Magazine_USGI_20rd",
+   "en": "STANAG USGI 20发",
+   "zh": "STANAG USGI 20发",
+   "type": 2,
+   "hidden": 0,
+   "category": "RoundContainers",
+   "folders": [
+    "extref://footlong.base/ItemSpawnerFolder/RoundContainers/Magazine"
+   ],
+   "ref": "extref://footlong.base/Magazine_USGI_20rd",
+   "ref_alt": null,
+   "verified": true
+  },
+  {
+   "key": "Squornament_Pattern01_Color1",
+   "en": "香肠挂饰（金色旋纹）",
+   "zh": "香肠挂饰（金色旋纹）",
+   "type": 128,
+   "hidden": 1,
+   "category": "",
+   "folders": [],
+   "ref": "extref://footlong.base/Squornament_Pattern01_Color1",
+   "ref_alt": null,
+   "verified": true
+  },
+  {
+   "key": "Magazine_PM_20rd",
+   "en": "STANAG Polymag 20发",
+   "zh": "STANAG Polymag 20发",
+   "type": 2,
+   "hidden": 0,
+   "category": "RoundContainers",
+   "folders": [
+    "extref://footlong.base/ItemSpawnerFolder/RoundContainers/Magazine"
+   ],
+   "ref": "extref://footlong.base/Magazine_PM_20rd",
+   "ref_alt": null,
+   "verified": true
+  },
+  {
+   "key": "Magazine_PM_40rd_Banana",
+   "en": "STANAG Polymag 40发 香蕉",
+   "zh": "STANAG Polymag 40发 香蕉",
+   "type": 2,
+   "hidden": 1,
+   "category": "RoundContainers",
+   "folders": [
+    "extref://footlong.base/ItemSpawnerFolder/RoundContainers/Magazine"
+   ],
+   "ref": "extref://footlong.base/Magazine_PM_40rd_Banana",
+   "ref_alt": null,
+   "verified": true
+  },
+  {
+   "key": "Squornament_Pattern07_Color1",
+   "en": "香肠挂饰（靶心）",
+   "zh": "香肠挂饰（靶心）",
+   "type": 128,
+   "hidden": 1,
+   "category": "",
+   "folders": [],
+   "ref": "extref://footlong.base/Squornament_Pattern07_Color1",
+   "ref_alt": null,
+   "verified": true
+  },
+  {
+   "key": "Adapter_PistolRailUniversal",
+   "en": "手枪瞄具导轨",
+   "zh": "手枪瞄具导轨",
+   "type": 8,
+   "hidden": 0,
+   "category": "Attachments",
+   "folders": [
+    "extref://footlong.base/ItemSpawnerFolder/Attachments/RailAdapter"
+   ],
+   "ref": "extref://footlong.base/Adapter_PistolRailUniversal",
+   "ref_alt": null,
+   "verified": true
+  },
+  {
+   "key": "Model442Revolver",
+   "en": "Model 442 .38 Special 左轮手枪",
+   "zh": "Model 442 .38 Special 左轮手枪",
+   "type": 1,
+   "hidden": 0,
+   "category": "Firearms",
+   "folders": [
+    "extref://footlong.base/ItemSpawnerFolder/Firearms/Pistol/Revolver"
+   ],
+   "ref": "extref://footlong.base/Model442Revolver",
+   "ref_alt": null,
+   "verified": true
+  },
+  {
+   "key": "Squornament_Pattern06_Color1",
+   "en": "香肠挂饰（星空）",
+   "zh": "香肠挂饰（星空）",
+   "type": 128,
+   "hidden": 1,
+   "category": "",
+   "folders": [],
+   "ref": "extref://footlong.base/Squornament_Pattern06_Color1",
+   "ref_alt": null,
+   "verified": true
+  },
+  {
+   "key": "Magazine_USGI_30rd_EPM",
+   "en": "STANAG USGI 30发 EPM",
+   "zh": "STANAG USGI 30发 EPM",
+   "type": 2,
+   "hidden": 0,
+   "category": "RoundContainers",
+   "folders": [
+    "extref://footlong.base/ItemSpawnerFolder/RoundContainers/Magazine"
+   ],
+   "ref": "extref://footlong.base/Magazine_USGI_30rd_EPM",
+   "ref_alt": null,
+   "verified": true
+  },
+  {
+   "key": "Squornament_Pattern00_Red",
+   "en": "香肠挂饰（红色）",
+   "zh": "香肠挂饰（红色）",
+   "type": 128,
+   "hidden": 1,
+   "category": "",
+   "folders": [],
+   "ref": "extref://footlong.base/Squornament_Pattern00_Red",
+   "ref_alt": null,
+   "verified": true
+  },
+  {
+   "key": "Squornament_Pattern00_Gold",
+   "en": "香肠挂饰（金色）",
+   "zh": "香肠挂饰（金色）",
+   "type": 128,
+   "hidden": 1,
+   "category": "",
+   "folders": [],
+   "ref": "extref://footlong.base/Squornament_Pattern00_Gold",
+   "ref_alt": null,
+   "verified": true
+  },
+  {
+   "key": "Squlb_White",
+   "en": "香肠灯泡（白色）",
+   "zh": "香肠灯泡（白色）",
+   "type": 128,
+   "hidden": 1,
+   "category": "",
+   "folders": [],
+   "ref": "extref://footlong.base/Squlb_White",
    "ref_alt": null,
    "verified": true
   }

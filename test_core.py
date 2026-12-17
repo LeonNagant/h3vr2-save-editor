@@ -196,9 +196,18 @@ def unit_tests():
           core.item_by_ref("extref://footlong.base/Item/Reflex_MicroT2")
           and core.item_by_ref("extref://footlong.base/Item/Reflex_MicroT2")["key"]
           == "Reflex_MicroT2")
-    check("物品表总数与验证数一致",
-          len(cat) == 684 and sum(1 for i in cat if i.get("verified")) == 669,
+    check("物品表总数与验证数一致（v0.5.0 合并 12.12 版新增 36 件）",
+          len(cat) == 720 and sum(1 for i in cat if i.get("verified")) == 705,
           "%d / %d" % (len(cat), sum(1 for i in cat if i.get("verified"))))
+    check("12.12 版新物品在物品表",
+          all(k in cat_keys for k in ["Model442Revolver", "Magazine_USGI_30rd",
+                                      "Adapter_PistolRailBridge", "PCG_Dstr_JerryCan",
+                                      "Bayonet_M1917", "Squornament_Pattern00_Gold"]))
+    check("12.12 版新物品引用可反查且分类正确",
+          (core.item_by_ref("extref://footlong.base/Model442Revolver") or {}).get("key")
+          == "Model442Revolver" and
+          (core.item_by_ref("extref://footlong.base/Item/PCG_Dstr_JerryCan") or {}).get("category")
+          == "Props")
     d4 = core.load_save(src)
     stores = core.store_keys(d4)
     check("商店列表", len(stores) >= 1, ", ".join(stores))
@@ -370,6 +379,167 @@ def unit_tests():
           core.list_store_boxes(d13, st)[0]["price"] == 1)
     check("预设可删除", core.delete_preset(ud, "inventory", "我的仓库") and
           "我的仓库" not in core.inventory_preset_names(ud))
+
+    # ---------------- v0.5.0：容器 / 物品属性 / 批量 / 游戏数据补丁 ----------------
+    def _mk_item(ref, gs=(1, 1), comps=None):
+        return {"contents": {"GridSize": list(gs), "Affixments": [], "Version": 0,
+                             "Objects": [{"ItemDef": "extref://footlong.base/" + ref,
+                                          "Components": comps or []}]}}
+
+    def _slot(ref, x, y, w, h, comps=None):
+        d = _mk_item(ref, (w, h), comps)
+        d["rectMin"] = [x, y]
+        d["rectSize"] = [w, h]
+        return d
+
+    bag_grid = lambda w, h, items: {"Id": "grid0", "State": {
+        "gridSize": [w, h], "items": items, "Version": 0}}
+    pocket = lambda ref, gs, comps: {"Id": "Pocket_TopRifle", "State": {
+        "contents": {"GridSize": list(gs), "Affixments": [], "Version": 0,
+                     "Objects": [{"ItemDef": "extref://footlong.base/" + ref,
+                                  "Components": comps or []}]}}}
+    d15 = {
+        "Inventory.json.gz": {"Version": 0, "Data": {"InventoryPages": [{
+            "gridSize": [12, 8], "items": [
+                _slot("Item/SosigBackpack_WorkPack", 0, 0, 4, 4, [
+                    bag_grid(2, 2, [_slot("Item/MapR", 0, 0, 2, 2)]),
+                    pocket("Item/DumpPouch_Small_Camo", (2, 3), [bag_grid(1, 2, [])]),
+                ]),
+                _slot("M4A1", 4, 0, 5, 2),
+            ]}]}},
+        "PlayerHubState.json.gz": {"Version": 0, "Data": {"PlayerState": {
+            "Wearables": [{"Slot": "Chest", "State": {
+                "GridSize": [3, 3], "Objects": [{
+                    "ItemDef": "extref://footlong.base/Item/OperatorRiflerRig",
+                    "Components": [pocket("Item/DumpPouch_Large_Camo", (3, 4),
+                                          [bag_grid(1, 3, [])])]}]}}],
+            "Pockets": []}}},
+    }
+    inst = core.iter_item_instances(d15)
+    check("容器遍历：跨仓库 / 子格 / 口袋 / 穿戴",
+          len(inst) == 6 and {r["key"] for r in inst} == {
+              "SosigBackpack_WorkPack", "MapR", "DumpPouch_Small_Camo", "M4A1",
+              "OperatorRiflerRig", "DumpPouch_Large_Camo"}
+          and {r["file"] for r in inst} == {core.INVENTORY_FILE, core.PLAYER_HUB_FILE},
+          "%d 个实例" % len(inst))
+    cons = core.list_containers(d15)
+    check("容器列表含嵌套背包（含穿戴口袋里的包）",
+          len(cons) == 3 and {c["key"] for c in cons} == {
+              "SosigBackpack_WorkPack", "DumpPouch_Small_Camo", "DumpPouch_Large_Camo"},
+          "%d 个容器" % len(cons))
+    wc = [c for c in cons if c["key"] == "SosigBackpack_WorkPack"][0]
+    g0 = wc["grids"][0]
+    r = core.set_container_grid_size(d15, wc["loc"], g0["obj"], g0["comp"], 4, 3)
+    check("放大背包子格", r["ok"] and
+          core.get_container_grid(d15, wc["loc"], g0["obj"], g0["comp"])["gridSize"] == [4, 3])
+    r = core.set_container_grid_size(d15, wc["loc"], g0["obj"], g0["comp"], 1, 1)
+    check("缩小放不下时拒绝并回滚", (not r["ok"]) and r.get("overflow") == [0] and
+          core.get_container_grid(d15, wc["loc"], g0["obj"], g0["comp"])["gridSize"] == [4, 3],
+          r.get("error", ""))
+    mapr_loc = [x["loc"] for x in core.iter_item_instances(d15)
+                if x["key"] == "MapR"][0]
+    r = core.resize_item_in_save(d15, mapr_loc, 3, 3)
+    check("改子格内物品占格（自动重排）", r["ok"] and
+          core.get_item_node(d15, mapr_loc)["state"]["GridSize"] == [3, 3])
+    r = core.resize_item_in_save(d15, mapr_loc, 5, 5)
+    check("改大后放不下时回滚", (not r["ok"]) and
+          core.get_item_node(d15, mapr_loc)["state"]["GridSize"] == [3, 3])
+    m4_loc = [x["loc"] for x in core.iter_item_instances(d15) if x["key"] == "M4A1"][0]
+    r = core.set_item_grid_size(d15, m4_loc, 1, 2)
+    node = core.get_item_node(d15, m4_loc)
+    check("改物品固有占格并同步 rectSize", r and node["state"]["GridSize"] == [1, 2]
+          and node["placement"]["rectSize"] == [1, 2])
+    # 旋转摆放保持方向：旧 GridSize 5x2、rectSize 2x5（旋转）→ 新 1x2 应得 rectSize 2x1
+    d15["Inventory.json.gz"]["Data"]["InventoryPages"][0]["items"][1]["rectSize"] = [2, 5]
+    d15["Inventory.json.gz"]["Data"]["InventoryPages"][0]["items"][1]["contents"]["GridSize"] = [5, 2]
+    core.set_item_grid_size(d15, m4_loc, 1, 2)
+    check("旋转摆放改占格后仍保持旋转",
+          core.get_item_node(d15, m4_loc)["placement"]["rectSize"] == [2, 1])
+    # 批量写存档：跨两个文件
+    ovs = {"DumpPouch_Large_Camo": {"gridSize": [1, 1]},
+           "DumpPouch_Small_Camo": {"gridSize": [1, 1]},
+           "M4A1": {"gridSize": [2, 2]}}
+    rb = core.apply_item_overrides_to_save(d15, ovs)
+    check("批量属性写存档（含穿戴口袋内物品）",
+          rb["updated"] == 3 and set(rb["files"]) == {core.INVENTORY_FILE, core.PLAYER_HUB_FILE}
+          and all(r["state"]["GridSize"] == ovs[r["key"]]["gridSize"]
+                  for r in core.iter_item_instances(d15) if r["key"] in ovs),
+          "更新 %d 个实例" % rb["updated"])
+    check("存档物品计数", core.count_save_items(d15).get("M4A1") == 1)
+    # 仓库页放不下时顺延到新页
+    d16 = {"Inventory.json.gz": {"Version": 0, "Data": {"InventoryPages": [{
+        "gridSize": [4, 2], "items": [_slot("Item/MapR", 0, 0, 2, 2),
+                                      _slot("Item/ScanR", 2, 0, 2, 2)]}]}}}
+    d16["Inventory.json.gz"]["Data"]["InventoryPages"][0]["items"][0]["rectSize"] = [4, 2]
+    d16["Inventory.json.gz"]["Data"]["InventoryPages"][0]["items"][0]["contents"]["GridSize"] = [4, 2]
+    rr = core.reflow_inventory_page(d16, 0)
+    check("仓库页满时自动开新页顺延", rr["spilled"] == 1 and
+          len(core.inventory_pages(d16)) == 2)
+    # 网格重排无重叠
+    items = [{"rectMin": [0, 0], "rectSize": [3, 3]}, {"rectMin": [1, 1], "rectSize": [2, 2]}]
+    ov = core.reflow_placements(items, 5, 5, keep_positions=False)
+    cells = set()
+    ok = not ov
+    for it in items:
+        for yy in range(it["rectMin"][1], it["rectMin"][1] + it["rectSize"][1]):
+            for xx in range(it["rectMin"][0], it["rectMin"][0] + it["rectSize"][0]):
+                ok = ok and (xx, yy) not in cells
+                cells.add((xx, yy))
+    check("网格重排无重叠", ok and len(cells) == 13)
+    # 用户配置：物品属性覆盖
+    ud2 = core.default_user_data()
+    check("默认用户数据含 item_overrides", ud2.get("item_overrides") == {})
+    core.set_item_override(ud2, "M4A1", {"gridSize": [1, 2], "pocketSize": 0,
+                                         "allowPocket": 1, "allowHarness": 1})
+    core.set_item_override(ud2, "AK74", {"pocketSize": 9, "allowPocket": 5})
+    udp = os.path.join(tmp, "presets_ov.json")
+    core.save_user_data(ud2, udp)
+    ud3 = core.load_user_data(udp)
+    check("物品属性覆盖保存/读取与非法值过滤",
+          core.get_item_overrides(ud3) == {"M4A1": {"gridSize": [1, 2], "pocketSize": 0,
+                                                   "allowPocket": 1, "allowHarness": 1}}
+          and core.override_summary(core.get_item_overrides(ud3)["M4A1"]).startswith("占格 1×2"))
+    check("清除物品属性覆盖", core.clear_item_override(ud3, "M4A1") and
+          not core.get_item_overrides(ud3))
+
+    # 游戏数据补丁：HDOG 容器解析 + 第 0 块替换重建（纯结构测试，不需要 UnityPy）
+    import struct as _st
+    sys.path.insert(0, os.path.join(core.BASE_DIR, "tools"))
+    import game_storable_patcher as gp
+    d17 = os.path.join(tmp, "hdog")
+    os.makedirs(d17, exist_ok=True)
+    man = b"manifest-gz-bytes"
+    blk0 = b"UnityFS" + b"0" * 100
+    blk1 = b"SECOND-BLOCK" * 10
+    fake_hdog = os.path.join(d17, "fake.hdog")
+    with open(fake_hdog, "wb") as f:
+        f.write(b"HDOG\x00" + man)
+        off0 = 5 + len(man)
+        f.write(blk0)
+        off1 = off0 + len(blk0)
+        f.write(blk1)
+        foff = f.tell()
+        f.write(_st.pack("<II", 5, len(man)))
+        for nm, tg, of, sz in [("manifest", "INFO", off0, len(blk0)),
+                               ("second", "UABR", off1, len(blk1))]:
+            nb = nm.encode()
+            f.write(_st.pack("<B", len(nb)) + nb + tg.encode().ljust(4, b" ")
+                    + _st.pack("<II", of, sz))
+        f.write(_st.pack("<II", 3, foff))
+    info = gp.parse_hdog(fake_hdog)
+    new_blk0 = blk0 + b"EXTRA-BYTES"
+    out_tmp = os.path.join(d17, "new.hdog")
+    rb = gp.rebuild_hdog(fake_hdog, info, new_blk0, out_tmp)
+    info2 = gp.parse_hdog(out_tmp)
+    with open(out_tmp, "rb") as f:
+        raw = f.read()
+    check("HDOG 第 0 块替换并平移后续块偏移",
+          info2["entries"][0]["size"] == len(new_blk0)
+          and info2["entries"][1]["off"] == info["entries"][0]["off"] + len(new_blk0)
+          and raw[info2["entries"][0]["off"]:info2["entries"][0]["off"] + len(new_blk0)] == new_blk0
+          and raw[info2["entries"][1]["off"]:info2["entries"][1]["off"] + len(blk1)] == blk1)
+    check("HDOG 容器大小与块数一致",
+          info2["size"] == os.path.getsize(out_tmp) and rb["entries"] == 2)
 
     # ---------------- 发布约束：默认只列官方包名 ----------------
     # 断言里不写任何非官方包名，避免出现「代码里预置了它」的反效果。
