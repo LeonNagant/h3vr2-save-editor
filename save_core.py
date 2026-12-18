@@ -2241,6 +2241,217 @@ def set_container_grid_size(data: dict, loc: tuple, obj_i: int, comp_i: int,
     return {"ok": True, "old": old, "new": [w, h], "moved": moved}
 
 
+# ---------------------------------------------------------------- 预制体子格同步（v0.6.0）
+
+def prefab_grid_slot(name: str) -> int:
+    """从预制体 GridStorage 的 GameObject 名或存档组件 Id 提取子格编号（末尾数字，缺省 0）。
+
+    'Grid Storage'→0、'Grid Storage (3)'→3、'Grid Storage 2'→2、
+    'GridStorage4'→4、'grid5'→5。游戏按此编号把预制体子格对应到存档组件 gridN。
+    """
+    m = re.search(r"(\d+)\)?\s*$", str(name or ""))
+    return int(m.group(1)) if m else 0
+
+
+def _grid_center_offset(x: int, y: int, w: int, h: int,
+                        gw: int, gh: int, cell: float) -> tuple[float, float]:
+    """物品在 gw×gh 子格内（rectMin=(x,y)、rectSize=(w,h)）相对子格中心的 3D 偏移。"""
+    return ((x + (w - 1) / 2.0 - (gw - 1) / 2.0) * cell,
+            (y + (h - 1) / 2.0 - (gh - 1) / 2.0) * cell)
+
+
+def _shift_item_position(it: dict, old_rect, old_gw: int, old_gh: int,
+                         new_gw: int, new_gh: int, cell: float) -> None:
+    """子格尺寸 / 物品格内位置变化后，按新旧中心偏移量平移物品的 3D position。"""
+    pos = it.get("position")
+    if not (isinstance(pos, list) and len(pos) == 3) or cell <= 0:
+        return
+    try:
+        w, h = int(it["rectSize"][0]), int(it["rectSize"][1])
+        nx, ny = int(it["rectMin"][0]), int(it["rectMin"][1])
+        ox, oy = int(old_rect[0]), int(old_rect[1])
+    except Exception:
+        return
+    oc = _grid_center_offset(ox, oy, w, h, old_gw, old_gh, cell)
+    nc = _grid_center_offset(nx, ny, w, h, new_gw, new_gh, cell)
+    it["position"] = [round(float(pos[0]) - oc[0] + nc[0], 7),
+                      round(float(pos[1]) - oc[1] + nc[1], 7), pos[2]]
+
+
+def sync_container_to_prefab(data: dict, key: str, keep: list[dict],
+                             cell: float = 0.0) -> dict:
+    """把预制体子格修改同步到存档里所有该容器实例（键为 AssetKey）。
+
+    keep: 按预制体 storageGrids 新顺序排列的保留子格，每项
+      {"name": "Grid Storage 1", "size": [6, 12]} 或 {"slot": 1, "size": [6, 12]}。
+    规则：
+      - 保留子格：存档组件 gridN（N=子格编号）的 gridSize 改为新尺寸，物品尽量保留原位，
+        放不下的自动挪到其它保留子格空位；
+      - 被移除子格：组件内的物品先并入保留子格，再从组件列表移除；
+      - 保留子格内所有物品的 3D position 按新旧子格中心平移（格距 cell 来自预制体 cellSize）；
+      - 任一实例放不下物品则整体回滚（不改动任何数据）并返回 ok=False。
+    """
+    if not key or not isinstance(keep, list) or not keep:
+        return {"ok": False, "error": "缺少要保留的子格"}
+    specs, seen = [], set()
+    for k in keep:
+        if not isinstance(k, dict):
+            continue
+        slot = k.get("slot")
+        if slot is None:
+            slot = prefab_grid_slot(k.get("name"))
+        try:
+            slot = int(slot)
+            w, h = int(k["size"][0]), int(k["size"][1])
+        except Exception:
+            return {"ok": False, "error": "子格规格不合法：%r" % (k,)}
+        if not (0 <= slot <= 99 and 1 <= w <= MAX_CONTAINER_GRID
+                and 1 <= h <= MAX_CONTAINER_GRID):
+            return {"ok": False, "error": "子格 %d 尺寸超出范围 1~%d" % (slot, MAX_CONTAINER_GRID)}
+        if slot in seen:
+            return {"ok": False, "error": "重复的子格编号：%d" % slot}
+        seen.add(slot)
+        specs.append({"slot": slot, "size": [w, h]})
+    if not specs:
+        return {"ok": False, "error": "缺少要保留的子格"}
+    try:
+        cell = float(cell or 0.0)
+    except Exception:
+        cell = 0.0
+    if cell <= 0:
+        cell = 0.05  # 兜底格距（正常由预制体 cellSize 传入）
+
+    targets = [rec for rec in iter_item_instances(data)
+               if rec["key"] == key and container_grids({"state": rec["state"]})]
+    if not targets:
+        return {"ok": True, "synced": 0, "moved": 0, "files": [], "instances": [],
+                "warning": "存档里没有找到该容器的实例"}
+
+    snapshots = [(rec, copy.deepcopy(rec["state"])) for rec in targets]
+    files, instances, moved_total = set(), [], 0
+
+    def fail(msg):
+        for rec, snap in snapshots:
+            rec["state"].clear()
+            rec["state"].update(snap)
+        return {"ok": False, "error": msg}
+
+    for rec, _snap in snapshots:
+        state = rec["state"]
+        objs = state.get("Objects") or []
+        if not objs or not isinstance(objs[0], dict):
+            continue
+        obj = objs[0]
+        comps = obj.get("Components") or []
+        grid_comps, other = [], []
+        for c in comps:
+            cs = c.get("State") if isinstance(c, dict) else None
+            if isinstance(cs, dict) and isinstance(cs.get("gridSize"), list) \
+                    and isinstance(cs.get("items"), list):
+                grid_comps.append(c)
+            else:
+                other.append(c)
+        by_slot = {}
+        for c in grid_comps:
+            by_slot.setdefault(prefab_grid_slot(c.get("Id")), c)
+        template = grid_comps[0] if grid_comps else None
+        if template is None and len(specs) > 1:
+            return fail("%s：存档里没有可参考的子格组件" % rec["label"])
+
+        # 1) 准备保留子格组件（按 keep 顺序）
+        kept = []
+        for sp in specs:
+            c = by_slot.get(sp["slot"])
+            if c is None:
+                if template is None:
+                    return fail("%s：存档里缺少子格 grid%d，且无模板可克隆" % (
+                        rec["label"], sp["slot"]))
+                c = copy.deepcopy(template)
+                tid = str(template.get("Id") or "grid0")
+                prefix = "GridStorage" if tid.startswith("GridStorage") else "grid"
+                c["Id"] = "%s%d" % (prefix, sp["slot"])
+                c["State"]["items"] = []
+                c["State"]["gridSize"] = list(sp["size"])
+            kept.append({"comp": c, "slot": sp["slot"], "new_size": list(sp["size"])})
+
+        # 2) 保留子格先处理自己的物品：原格内重排（保留原位优先），溢出的进池子
+        origin_info, pool = {}, []
+        for kc in kept:
+            cs = kc["comp"]["State"]
+            try:
+                ow, oh = int(cs["gridSize"][0]), int(cs["gridSize"][1])
+            except Exception:
+                ow, oh = 1, 1
+            kc["old_size"] = [ow, oh]
+            own = list(cs.get("items") or [])
+            for it in own:
+                origin_info[id(it)] = (copy.deepcopy(it.get("rectMin") or [0, 0]), ow, oh)
+            cs["gridSize"] = list(kc["new_size"])
+            ov = reflow_placements_best(own, kc["new_size"][0], kc["new_size"][1])
+            if ov:
+                ov_set = set(ov)
+                for i in sorted(ov_set, reverse=True):
+                    pool.append(own[i])
+                    own.pop(i)
+            cs["items"] = own
+            kc["cs"] = cs
+
+        # 3) 被移除子格的物品也进池子
+        keep_ids = {id(kc["comp"]) for kc in kept}
+        dropped = 0
+        for c in grid_comps:
+            if id(c) in keep_ids:
+                continue
+            cs = c["State"]
+            try:
+                ow, oh = int(cs["gridSize"][0]), int(cs["gridSize"][1])
+            except Exception:
+                ow, oh = 1, 1
+            for it in cs.get("items") or []:
+                origin_info[id(it)] = (copy.deepcopy(it.get("rectMin") or [0, 0]), ow, oh)
+                pool.append(it)
+            dropped += 1
+
+        # 4) 池子里的物品放进任一保留子格空位
+        for it in pool:
+            w, h = _placement_size(it)
+            spot, target = None, None
+            for kc in kept:
+                nw, nh = kc["new_size"]
+                sp = _free_spot(kc["cs"]["items"], nw, nh, w, h)
+                if sp:
+                    spot, target = sp, kc
+                    break
+            if spot is None:
+                k, _, info = _state_item_key(it.get("contents") or {})
+                return fail("%s：调整后放不下物品「%s」(%d×%d)" % (
+                    rec["label"], info.get("zh") or k or "?", w, h))
+            it["rectMin"] = list(spot)
+            target["cs"]["items"].append(it)
+            moved_total += 1
+
+        # 5) 平移物品 3D 位置
+        for kc in kept:
+            cs = kc["cs"]
+            nw, nh = kc["new_size"]
+            for it in cs["items"]:
+                orect, ogw, ogh = origin_info.get(id(it), ([0, 0], kc["old_size"][0],
+                                                            kc["old_size"][1]))
+                _shift_item_position(it, orect, ogw, ogh, nw, nh, cell)
+
+        obj["Components"] = [kc["comp"] for kc in kept] + other
+        files.add(rec["file"])
+        instances.append({
+            "label": rec["label"],
+            "kept": [{"id": kc["comp"].get("Id"), "size": kc["new_size"],
+                      "count": len(kc["cs"]["items"])} for kc in kept],
+            "dropped": dropped,
+        })
+
+    return {"ok": True, "synced": len(instances), "moved": moved_total,
+            "files": sorted(files), "instances": instances}
+
+
 def count_save_items(data: dict) -> dict:
     """统计存档里每种物品（AssetKey）出现的实例数。"""
     from collections import Counter

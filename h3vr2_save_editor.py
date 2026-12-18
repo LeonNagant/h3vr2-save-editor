@@ -14,6 +14,7 @@ import queue
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import traceback
 from datetime import datetime
@@ -160,7 +161,7 @@ def pick_item(parent, app, title="选择物品", current_ref="") -> str | None:
 class App:
     def __init__(self, root: tk.Tk):
         self.root = root
-        self.root.title("H3VR2 存档编辑器 v0.5.0  ·  Slot 1 / Profile0")
+        self.root.title("H3VR2 存档编辑器 v0.6.0  ·  Slot 1 / Profile0")
         self.root.geometry("1400x940")
         self.root.minsize(1120, 720)
 
@@ -1451,6 +1452,8 @@ class App:
         top.pack(fill="x", padx=6, pady=6)
         ttk.Label(top, text="容器（背包 / 回收袋 / 穿戴口袋内的包）", font=FONT_B).pack(side="left")
         ttk.Button(top, text="刷新", command=self._refresh_containers).pack(side="left", padx=6)
+        ttk.Button(top, text="游戏数据补丁…", command=self._open_game_patch_dialog).pack(side="right")
+        ttk.Button(top, text="预制体栏位修改…", command=self._open_prefab_dialog).pack(side="right", padx=6)
         ttk.Label(top, text="选容器 → 选子格 → 改宽高；右侧预览格子与物品摆放（跨 Inventory / PlayerHubState）",
                   foreground="#777777").pack(side="left", padx=8)
 
@@ -1515,6 +1518,10 @@ class App:
             row=1, column=4, padx=8, pady=(6, 0))
         ttk.Label(ctrl, text="（=物品固有占格 contents.GridSize，同步仓库 rectSize）",
                   foreground="#777777").grid(row=1, column=5, sticky="w", pady=(6, 0))
+        ttk.Label(ctrl, text="提示：这里只改存档里的子格尺寸（存档层）。要让游戏内背包/回收袋真正变成新格数，"
+                             "请选中容器后点上方「预制体栏位修改…」，同时改写游戏资源（hdog）的预制体并同步存档。",
+                  foreground="#8a4b00", wraplength=1000, justify="left").grid(
+            row=2, column=0, columnspan=6, sticky="w", pady=(6, 0))
         self.cont_status = tk.StringVar(value="尚未载入存档")
         ttk.Label(right, textvariable=self.cont_status, foreground="#8a4b00",
                   wraplength=760, justify="left").pack(fill="x", pady=(4, 0))
@@ -1684,6 +1691,562 @@ class App:
         self._mark_save_dirty([r["file"]], "物品占格已修改")
         self.log("容器 %s 外层占格：%d×%d → %d×%d" % (
             c["label"], r["old"][0], r["old"][1], w, h))
+
+    # ------------------------------------------------------------ 预制体栏位修改（v0.6.0）
+
+    def _open_prefab_dialog(self):
+        if not self.data:
+            messagebox.showinfo("提示", "请先载入存档")
+            return
+        ci = self._selected_container_index()
+        conts = getattr(self, "containers", [])
+        if ci < 0 or not (0 <= ci < len(conts)):
+            messagebox.showinfo("提示", "请先在左侧容器列表选中一个容器（如背包 / 回收袋 / 胸挂口袋里的包）")
+            return
+        c = conts[ci]
+        key = c["key"]
+        if not key:
+            messagebox.showwarning("无法修改", "选中的容器缺少 AssetKey，无法定位预制体包")
+            return
+        zh = c["zh"] or key
+        old = getattr(self, "_prefab_dlg", None)
+        if old is not None:
+            try:
+                if old.winfo_exists():
+                    old.destroy()
+            except Exception:
+                pass
+        dlg = tk.Toplevel(self.root)
+        dlg.title("预制体栏位修改 — %s（%s）" % (zh, key))
+        dlg.geometry("1040x820")
+        dlg.minsize(940, 720)
+        dlg.transient(self.root)
+        self._prefab_dlg = dlg
+        self._prefab_key = key
+        self._prefab_zh = zh
+        self._prefab_rows = []
+        self._prefab_info = {}
+        self._prefab_sel = -1
+        dlg.protocol("WM_DELETE_WINDOW", self._close_prefab_dialog)
+
+        # 顶部：容器信息 / hdog 路径 / 包信息
+        info_f = ttk.LabelFrame(dlg, text=" 容器与游戏资源 ", padding=6)
+        info_f.pack(fill="x", padx=10, pady=(10, 4))
+        ttk.Label(info_f, text="容器物品：%s ｜ AssetKey：%s" % (zh, key), font=FONT_B).pack(anchor="w")
+        row = ttk.Frame(info_f)
+        row.pack(fill="x", pady=(4, 0))
+        ttk.Label(row, text="目标 hdog：").pack(side="left")
+        self.prefab_hdog_var = tk.StringVar(value=self._resolve_hdog())
+        ttk.Entry(row, textvariable=self.prefab_hdog_var, font=FONT_MONO).pack(
+            side="left", fill="x", expand=True)
+        ttk.Button(row, text="自动查找", command=self._prefab_auto_hdog).pack(side="left", padx=(4, 0))
+        ttk.Button(row, text="浏览…", command=self._prefab_browse_hdog).pack(side="left", padx=4)
+        ttk.Button(row, text="重新读取", command=lambda: self._prefab_load()).pack(side="left")
+        ttk.Button(row, text="游戏数据补丁…", command=self._open_game_patch_dialog).pack(side="left", padx=(4, 0))
+        self.prefab_pack_var = tk.StringVar(value="预制体包：尚未读取")
+        ttk.Label(info_f, textvariable=self.prefab_pack_var, foreground="#336699").pack(
+            anchor="w", pady=(4, 0))
+        ttk.Label(info_f, text="说明：背包 / 回收袋 / 胸挂口袋里的包，其内部栏位（GridStorage）由游戏资源里的预制体决定。"
+                               "在这里设置保留哪些子格、每个子格的宽高与位置，应用时会改写 hdog 预制体，"
+                               "并把当前存档里所有该容器的子格同步成新尺寸（物品自动保留原位，放不下则迁移或拒绝）。",
+                  foreground="#8a4b00", wraplength=1000, justify="left").pack(anchor="w", pady=(4, 0))
+
+        pane = ttk.PanedWindow(dlg, orient="horizontal")
+        pane.pack(fill="both", expand=True, padx=10, pady=4)
+        left = ttk.Frame(pane)
+        pane.add(left, weight=3)
+        right = ttk.Frame(pane)
+        pane.add(right, weight=2)
+
+        lf = ttk.LabelFrame(left, text=" 预制体子格（GridStorage） ", padding=4)
+        lf.pack(fill="both", expand=True)
+        cols = ("keep", "name", "slot", "size", "pos", "state", "save")
+        heads = {"keep": "保留", "name": "子格名称（GameObject）", "slot": "编号",
+                 "size": "尺寸", "pos": "位置 (X, Y)", "state": "当前", "save": "存档组件"}
+        widths = {"keep": 52, "name": 150, "slot": 42, "size": 62, "pos": 112, "state": 50, "save": 86}
+        self.prefab_tree = ttk.Treeview(lf, columns=cols, show="headings", height=9,
+                                        selectmode="browse")
+        for col in cols:
+            self.prefab_tree.heading(col, text=heads[col])
+            self.prefab_tree.column(col, width=widths[col], anchor="w")
+        sb = ttk.Scrollbar(lf, orient="vertical", command=self.prefab_tree.yview)
+        self.prefab_tree.configure(yscrollcommand=sb.set)
+        sb.pack(side="right", fill="y")
+        self.prefab_tree.pack(side="left", fill="both", expand=True)
+        self.prefab_tree.bind("<<TreeviewSelect>>", lambda e: self._prefab_on_select())
+        self.prefab_tree.bind("<Double-1>", lambda e: self._prefab_toggle_keep())
+
+        ef = ttk.LabelFrame(left, text=" 编辑选中子格（改完点「更新到列表」） ", padding=6)
+        ef.pack(fill="x", pady=(6, 0))
+        self.prefab_name_var = tk.StringVar(value="—")
+        ttk.Label(ef, text="选中：").grid(row=0, column=0, sticky="w")
+        ttk.Label(ef, textvariable=self.prefab_name_var, font=FONT_B).grid(
+            row=0, column=1, columnspan=5, sticky="w")
+        self.prefab_keep_var = tk.BooleanVar(value=False)
+        ttk.Checkbutton(ef, text="保留（启用该子格；不勾=从预制体移除并禁用）",
+                        variable=self.prefab_keep_var).grid(
+            row=1, column=0, columnspan=4, sticky="w", pady=(6, 0))
+        self.prefab_w_var = tk.StringVar(value="1")
+        self.prefab_h_var = tk.StringVar(value="1")
+        self.prefab_x_var = tk.StringVar(value="0")
+        self.prefab_y_var = tk.StringVar(value="0")
+        ttk.Label(ef, text="宽：").grid(row=2, column=0, sticky="w", pady=(6, 0))
+        ttk.Spinbox(ef, from_=1, to=32, width=6, textvariable=self.prefab_w_var).grid(
+            row=2, column=1, sticky="w", pady=(6, 0))
+        ttk.Label(ef, text="高：").grid(row=2, column=2, sticky="w", padx=(8, 0), pady=(6, 0))
+        ttk.Spinbox(ef, from_=1, to=32, width=6, textvariable=self.prefab_h_var).grid(
+            row=2, column=3, sticky="w", pady=(6, 0))
+        ttk.Label(ef, text="位置 X：").grid(row=2, column=4, sticky="w", padx=(10, 0), pady=(6, 0))
+        ttk.Entry(ef, textvariable=self.prefab_x_var, width=8).grid(
+            row=2, column=5, sticky="w", pady=(6, 0))
+        ttk.Label(ef, text="Y：").grid(row=2, column=6, sticky="w", padx=(6, 0), pady=(6, 0))
+        ttk.Entry(ef, textvariable=self.prefab_y_var, width=8).grid(
+            row=2, column=7, sticky="w", pady=(6, 0))
+        btns = ttk.Frame(ef)
+        btns.grid(row=3, column=0, columnspan=8, sticky="w", pady=(8, 0))
+        ttk.Button(btns, text="更新到列表", command=self._prefab_row_update).pack(side="left")
+        ttk.Button(btns, text="保留/移除 选中行", command=self._prefab_toggle_keep).pack(
+            side="left", padx=6)
+        ttk.Button(btns, text="自动上下排列（保留的格）", command=self._prefab_auto_stack).pack(
+            side="left")
+        ttk.Label(ef, text="位置单位与预制体一致（米）。只保留 1 个子格且没改位置时，X 自动居中为 0；"
+                           "保留多个子格时请设置位置，或点「自动上下排列」。",
+                  foreground="#777777", wraplength=560, justify="left").grid(
+            row=4, column=0, columnspan=8, sticky="w", pady=(6, 0))
+
+        rf = ttk.LabelFrame(right, text=" 布局预览（按位置与格距绘制） ", padding=4)
+        rf.pack(fill="both", expand=True)
+        self.prefab_canvas = tk.Canvas(rf, bg="#ffffff", width=360, height=330,
+                                       highlightthickness=1, highlightbackground="#cccccc")
+        self.prefab_canvas.pack(fill="both", expand=True)
+        self.prefab_canvas.bind("<Configure>", lambda e: self._prefab_draw())
+        ttk.Label(rf, text="蓝色实线=保留的子格；灰色虚线=将移除；橙色=当前选中。",
+                  foreground="#777777").pack(anchor="w", pady=(3, 0))
+        self._prefab_log_text = scrolledtext.ScrolledText(rf, height=11, font=FONT_MONO,
+                                                          state="disabled", wrap="word")
+        self._prefab_log_text.pack(fill="both", expand=False, pady=(4, 0))
+
+        def plog(s):
+            w = self._prefab_log_text
+            w.configure(state="normal")
+            w.insert("end", (s or "").rstrip() + "\n")
+            w.see("end")
+            w.configure(state="disabled")
+
+        self._prefab_log = plog
+
+        bottom = ttk.Frame(dlg)
+        bottom.pack(fill="x", padx=10, pady=(2, 10))
+        self.prefab_status = tk.StringVar(value="正在读取预制体…")
+        ttk.Label(bottom, textvariable=self.prefab_status, foreground="#8a4b00",
+                  wraplength=640, justify="left").pack(side="left", fill="x", expand=True)
+        ttk.Button(bottom, text="关闭", command=self._close_prefab_dialog).pack(side="right")
+        ttk.Button(bottom, text="应用到游戏数据 + 同步存档", command=self._prefab_apply).pack(
+            side="right", padx=6)
+
+        plog("容器：%s（%s）" % (zh, key))
+        plog("目标 hdog：%s" % (self.prefab_hdog_var.get() or "（未找到）"))
+        self._prefab_load()
+
+    def _close_prefab_dialog(self):
+        dlg = getattr(self, "_prefab_dlg", None)
+        self._prefab_dlg = None
+        if dlg is not None:
+            try:
+                dlg.destroy()
+            except Exception:
+                pass
+
+    def _prefab_auto_hdog(self):
+        cands = core.guess_hdog_paths(self.cfg)
+        if cands:
+            self.prefab_hdog_var.set(cands[0])
+            self._prefab_log("自动找到 hdog：" + cands[0])
+            self._prefab_load()
+        else:
+            self._prefab_log("未自动找到 footlong.base.hdog，请点「浏览…」手动选择")
+            self.prefab_status.set("未自动找到 hdog，请手动浏览选择")
+
+    def _prefab_browse_hdog(self):
+        p = filedialog.askopenfilename(
+            title="选择 footlong.base.hdog", parent=self._prefab_dlg,
+            filetypes=[("HDOG 资源包", "*.hdog"), ("所有文件", "*.*")])
+        if p:
+            self.prefab_hdog_var.set(p)
+            self._prefab_load()
+
+    def _prefab_refresh_tree(self, select: int | None = None):
+        tree = getattr(self, "prefab_tree", None)
+        if tree is None:
+            return
+        try:
+            if not tree.winfo_exists():
+                return
+        except Exception:
+            return
+        tree.delete(*tree.get_children())
+        save_map = {}
+        ci = self._selected_container_index()
+        conts = getattr(self, "containers", [])
+        if 0 <= ci < len(conts):
+            for g in conts[ci].get("grids") or []:
+                save_map.setdefault(core.prefab_grid_slot(g.get("id")), g.get("id"))
+        for i, r in enumerate(getattr(self, "_prefab_rows", [])):
+            sid = save_map.get(r["slot"], "grid%d" % r["slot"])
+            tree.insert("", "end", iid=str(i), values=(
+                "☑ 保留" if r["keep"] else "☐ 移除",
+                r["name"], r["slot"], "%d×%d" % (r["size"][0], r["size"][1]),
+                "(%.4g, %.4g)" % (r["pos"][0], r["pos"][1]),
+                "启用" if r.get("orig_enabled") else "禁用",
+                sid))
+        if select is not None and 0 <= select < len(self._prefab_rows):
+            tree.selection_set(str(select))
+            tree.see(str(select))
+
+    def _prefab_on_select(self):
+        tree = getattr(self, "prefab_tree", None)
+        rows = getattr(self, "_prefab_rows", [])
+        if tree is None or not rows:
+            return
+        sel = tree.selection()
+        if not sel:
+            return
+        try:
+            i = int(sel[0])
+        except Exception:
+            return
+        if not (0 <= i < len(rows)):
+            return
+        self._prefab_sel = i
+        r = rows[i]
+        self.prefab_name_var.set("%s（编号 %d）" % (r["name"], r["slot"]))
+        self.prefab_keep_var.set(bool(r["keep"]))
+        self.prefab_w_var.set(str(r["size"][0]))
+        self.prefab_h_var.set(str(r["size"][1]))
+        self.prefab_x_var.set(("%.4g" % r["pos"][0]))
+        self.prefab_y_var.set(("%.4g" % r["pos"][1]))
+        self._prefab_draw()
+
+    def _prefab_row_update(self):
+        rows = getattr(self, "_prefab_rows", [])
+        i = getattr(self, "_prefab_sel", -1)
+        if not (0 <= i < len(rows)):
+            messagebox.showinfo("提示", "请先在列表中选中一个子格", parent=self._prefab_dlg)
+            return
+        try:
+            w, h = int(self.prefab_w_var.get()), int(self.prefab_h_var.get())
+            x, y = float(self.prefab_x_var.get()), float(self.prefab_y_var.get())
+        except Exception:
+            messagebox.showerror("输入错误", "宽高必须是整数（1~32），位置 X/Y 必须是数字",
+                                 parent=self._prefab_dlg)
+            return
+        if not (1 <= w <= 32 and 1 <= h <= 32):
+            messagebox.showerror("输入错误", "子格宽高范围 1~32", parent=self._prefab_dlg)
+            return
+        r = rows[i]
+        if [w, h] != r["size"]:
+            r["size_touched"] = True
+        if abs(x - r["pos"][0]) > 1e-9 or abs(y - r["pos"][1]) > 1e-9:
+            r["pos_touched"] = True
+        r["size"] = [w, h]
+        r["pos"] = [round(x, 4), round(y, 4)]
+        r["keep"] = bool(self.prefab_keep_var.get())
+        self._prefab_refresh_tree(select=i)
+        self._prefab_draw()
+        self.prefab_status.set("已更新到列表（尚未写入）：%s → %s %d×%d，位置 (%.4g, %.4g)" % (
+            r["name"], "保留" if r["keep"] else "移除", w, h, r["pos"][0], r["pos"][1]))
+
+    def _prefab_toggle_keep(self):
+        rows = getattr(self, "_prefab_rows", [])
+        i = getattr(self, "_prefab_sel", -1)
+        if not (0 <= i < len(rows)):
+            return
+        rows[i]["keep"] = not rows[i]["keep"]
+        self._prefab_refresh_tree(select=i)
+        self._prefab_on_select()
+        r = rows[i]
+        self.prefab_status.set("已%s：%s（点「应用到游戏数据 + 同步存档」后生效）" % (
+            "保留" if r["keep"] else "移除", r["name"]))
+
+    def _prefab_auto_stack(self):
+        rows = getattr(self, "_prefab_rows", [])
+        keep_rows = [r for r in rows if r["keep"]]
+        if not keep_rows:
+            messagebox.showinfo("提示", "请先勾选要保留的子格", parent=self._prefab_dlg)
+            return
+        cell = float((getattr(self, "_prefab_info", {}) or {}).get("cell_size") or 0.05)
+        gap = 0.03
+        heights = [r["size"][1] * cell for r in keep_rows]
+        total = sum(heights) + gap * (len(keep_rows) - 1)
+        cursor = total / 2.0
+        for r, hm in zip(keep_rows, heights):
+            r["pos"] = [0.0, round(cursor - hm / 2.0, 4)]
+            r["pos_touched"] = True
+            cursor -= hm + gap
+        self._prefab_refresh_tree(select=self._prefab_sel if self._prefab_sel >= 0 else 0)
+        self._prefab_draw()
+        self._prefab_log("已自动上下排列 %d 个保留子格：%s" % (
+            len(keep_rows), "；".join("%s Y=%.4g" % (r["name"], r["pos"][1]) for r in keep_rows)))
+        self.prefab_status.set("已自动上下排列（尚未写入）：可再手动微调位置")
+
+    def _prefab_draw(self):
+        cv = getattr(self, "prefab_canvas", None)
+        if cv is None:
+            return
+        try:
+            if not cv.winfo_exists():
+                return
+        except Exception:
+            return
+        cv.delete("all")
+        rows = getattr(self, "_prefab_rows", [])
+        info = getattr(self, "_prefab_info", {}) or {}
+        cw = int(cv.winfo_width() or 360)
+        ch = int(cv.winfo_height() or 330)
+        if cw < 80:
+            cw, ch = 360, 330
+        if not rows:
+            cv.create_text(cw / 2, ch / 2, text="尚未读取预制体", fill="#888888",
+                           font=("Microsoft YaHei UI", 10))
+            return
+        cell = float(info.get("cell_size") or 0.05)
+        # 计算所有子格的外接范围（米）
+        xs, ys = [], []
+        for r in rows:
+            wm, hm = r["size"][0] * cell, r["size"][1] * cell
+            xs += [r["pos"][0] - wm / 2.0, r["pos"][0] + wm / 2.0]
+            ys += [r["pos"][1] - hm / 2.0, r["pos"][1] + hm / 2.0]
+        x0, x1 = min(xs), max(xs)
+        y0, y1 = min(ys), max(ys)
+        if x1 - x0 < 1e-6:
+            x0, x1 = x0 - 0.1, x1 + 0.1
+        if y1 - y0 < 1e-6:
+            y0, y1 = y0 - 0.1, y1 + 0.1
+        pad = 26
+        scale = min((cw - pad * 2) / (x1 - x0), (ch - pad * 2 - 14) / (y1 - y0))
+        cx = (x0 + x1) / 2.0
+        cy = (y0 + y1) / 2.0
+
+        def to_px(mx, my):
+            return (cw / 2.0 + (mx - cx) * scale,
+                    ch / 2.0 + 7 - (my - cy) * scale)
+
+        cv.create_text(8, 10, anchor="w", fill="#666666", font=("Consolas", 8),
+                       text="格距 %.3f m ｜ 上=+Y" % cell)
+        sel = getattr(self, "_prefab_sel", -1)
+        for i, r in enumerate(rows):
+            wm, hm = r["size"][0] * cell, r["size"][1] * cell
+            px0, py1 = to_px(r["pos"][0] - wm / 2.0, r["pos"][1] - hm / 2.0)
+            px1, py0 = to_px(r["pos"][0] + wm / 2.0, r["pos"][1] + hm / 2.0)
+            kept = bool(r["keep"])
+            fill = "#e6f0ff" if kept else "#f3f3f3"
+            outline = "#2b6fd6" if kept else "#aaaaaa"
+            if i == sel:
+                outline = "#e07b00"
+            cv.create_rectangle(px0, py0, px1, py1, fill=fill, outline=outline,
+                                width=3 if i == sel else 2,
+                                dash=() if kept else (4, 2))
+            cell_px = cell * scale
+            if kept and cell_px >= 4:
+                for gx in range(1, r["size"][0]):
+                    x = px0 + gx * cell_px
+                    cv.create_line(x, py0, x, py1, fill="#b9cdf0")
+                for gy in range(1, r["size"][1]):
+                    y = py0 + gy * cell_px
+                    cv.create_line(px0, y, px1, y, fill="#b9cdf0")
+            label = "%s\n%d×%d\n(%.3g, %.3g)%s" % (
+                r["name"].replace("Grid Storage", "GS"), r["size"][0], r["size"][1],
+                r["pos"][0], r["pos"][1], "" if kept else "\n[移除]")
+            cv.create_text((px0 + px1) / 2.0, (py0 + py1) / 2.0, text=label,
+                           fill="#1c3f7a" if kept else "#888888",
+                           font=("Microsoft YaHei UI", 8), width=max(30, px1 - px0 - 2))
+
+    def _prefab_load(self, silent: bool = False):
+        dlg = getattr(self, "_prefab_dlg", None)
+        if dlg is None:
+            return
+        try:
+            if not dlg.winfo_exists():
+                return
+        except Exception:
+            return
+        log = self._prefab_log
+        key = self._prefab_key
+        hdog = self.prefab_hdog_var.get().strip()
+        self._prefab_rows = []
+        self._prefab_info = {}
+        self._prefab_sel = -1
+        self._prefab_refresh_tree()
+        self._prefab_draw()
+        self.prefab_name_var.set("—")
+        if not hdog or not os.path.isfile(hdog):
+            log("未找到 hdog：%s" % (hdog or "（空）"))
+            log("请点「自动查找」或「浏览…」选择游戏目录里的 footlong.base.hdog（Venture 模拟器在 Games\\com.vrzwk.rustltd.h3vr2\\<版本号>\\ 下）。")
+            self.prefab_status.set("未找到游戏资源 hdog，无法读取预制体")
+            return
+        tmp = os.path.join(tempfile.gettempdir(), "h3vr2_inspect_%d.json" % os.getpid())
+        log("—— 读取预制体布局：%s / %s ——" % (os.path.basename(hdog), key))
+        code, _out = self._run_patcher(
+            ["inspect-bundle", hdog, "--key", key, "-o", tmp], log_fn=log)
+        info = None
+        if os.path.isfile(tmp):
+            try:
+                with open(tmp, "r", encoding="utf-8") as f:
+                    info = json.load(f)
+            except Exception as e:
+                log("解析读取结果失败：%s" % e)
+            finally:
+                try:
+                    os.remove(tmp)
+                except OSError:
+                    pass
+        if code != 0 or not isinstance(info, dict):
+            log("读取失败：游戏资源里找不到该物品对应的预制体包（%s），或 hdog 结构不受支持。" % key)
+            self.prefab_status.set("读取预制体失败（详见日志）")
+            return
+        self._prefab_info = info
+        rows = []
+        for g in info.get("grids") or []:
+            try:
+                size = [int(g["size"][0]), int(g["size"][1])]
+                pos = [round(float(g["pos"][0]), 4), round(float(g["pos"][1]), 4)]
+            except Exception:
+                continue
+            active = bool(g.get("enabled")) and bool(g.get("in_storage"))
+            rows.append({
+                "name": g.get("name") or "?", "slot": int(g.get("slot", 0)),
+                "size": list(size), "pos": list(pos), "keep": active,
+                "orig_enabled": bool(g.get("enabled")),
+                "orig_in_storage": bool(g.get("in_storage")),
+                "orig_size": list(size), "orig_pos": list(pos),
+                "pos_touched": False, "size_touched": False,
+            })
+        rows.sort(key=lambda r: (r["slot"], r["name"]))
+        self._prefab_rows = rows
+        self.prefab_pack_var.set(
+            "预制体包：%s ｜ 块 #%s ｜ 格距 %.3f m ｜ 子格编号对应存档组件 gridN" % (
+                info.get("bundle"), info.get("block_index", "?"),
+                float(info.get("cell_size") or 0)))
+        self._prefab_refresh_tree(select=0 if rows else None)
+        if rows:
+            self._prefab_on_select()
+        self._prefab_draw()
+        n_keep = sum(1 for r in rows if r["keep"])
+        log("读取成功：%d 个 GridStorage，当前启用 %d 个（%s）" % (
+            len(rows), n_keep,
+            "；".join("%s %d×%d" % (r["name"], r["size"][0], r["size"][1])
+                      for r in rows if r["keep"])))
+        self.prefab_status.set(
+            "已读取：%d 个子格，当前启用 %d 个。选中行修改后点「更新到列表」，确认后点「应用到游戏数据 + 同步存档」。" % (
+                len(rows), n_keep))
+
+    def _prefab_apply(self):
+        dlg = getattr(self, "_prefab_dlg", None)
+        if dlg is None or not self.data:
+            messagebox.showinfo("提示", "请先载入存档", parent=dlg)
+            return
+        key = self._prefab_key
+        zh = self._prefab_zh
+        rows = getattr(self, "_prefab_rows", [])
+        keep_rows = [r for r in rows if r["keep"]]
+        if not keep_rows:
+            messagebox.showwarning("无法应用", "请至少保留 1 个子格", parent=dlg)
+            return
+        hdog = self.prefab_hdog_var.get().strip()
+        if not hdog or not os.path.isfile(hdog):
+            messagebox.showerror("路径错误", "请选择存在的 footlong.base.hdog", parent=dlg)
+            return
+        self.ud.setdefault("settings", {})["hdog_path"] = hdog
+        core.save_user_data(self.ud, self.ud_path)
+        cell = float((getattr(self, "_prefab_info", {}) or {}).get("cell_size") or 0.0)
+        sync_keep = [{"name": r["name"], "size": list(r["size"])} for r in keep_rows]
+        specs = []
+        for r in keep_rows:
+            spec = {"name": r["name"], "size": list(r["size"])}
+            # 单个保留子格且没手动改过位置时，不传 pos（由补丁器把 X 居中为 0）
+            if r["pos_touched"] or len(keep_rows) > 1:
+                spec["pos"] = [r["pos"][0], r["pos"][1]]
+            specs.append(spec)
+        log = self._prefab_log
+        # 1) 先在存档副本上试算：放不下就完全不碰 hdog
+        trial = copy.deepcopy(self.data)
+        rt = core.sync_container_to_prefab(trial, key, sync_keep, cell)
+        if not rt.get("ok"):
+            msg = rt.get("error") or "存档同步失败"
+            log("试算失败，未做任何修改：" + msg)
+            messagebox.showerror("放不下，未修改", msg + "\n\n请调大子格或保留更多子格后重试。", parent=dlg)
+            return
+        summary = "、".join("%s %d×%d" % (r["name"], r["size"][0], r["size"][1])
+                           for r in keep_rows)
+        if not messagebox.askyesno(
+                "确认修改游戏数据",
+                "将修改游戏资源文件：\n%s\n\n预制体 %s 的子格改为：\n%s\n（其余 %d 个子格将被移除/禁用）\n\n"
+                "并同步当前存档里 %d 个该容器实例（%s）。\n"
+                "首次修改会自动备份原 hdog；请确保游戏已退出。\n\n确认继续？" % (
+                    hdog, key, summary, len(rows) - len(keep_rows),
+                    rt.get("synced", 0), zh),
+                parent=dlg):
+            return
+        patches = [{"key": key, "keep": specs,
+                    "note": "界面修改：%s" % summary}]
+        tmp = os.path.join(core.BASE_DIR, "_game_bundle_patches_tmp.json")
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(patches, f, ensure_ascii=False, indent=1)
+        log("—— 写入游戏数据（hdog 预制体）——")
+        log("正在重建 hdog 并写入预制体（文件较大，可能需要几十秒，请稍候、勿关闭窗口）…")
+        try:
+            dlg.configure(cursor="watch")
+            dlg.update_idletasks()
+        except Exception:
+            pass
+        try:
+            code, _out = self._run_patcher(
+                ["apply-bundles", hdog, "--patches", tmp, "--manifest", self._manifest_path()],
+                log_fn=log, timeout=1800)
+        finally:
+            try:
+                dlg.configure(cursor="")
+            except Exception:
+                pass
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+        if code != 0:
+            log("写入游戏数据失败：hdog 未改动，存档未同步。")
+            messagebox.showerror(
+                "写入游戏数据失败",
+                "补丁器执行失败，hdog 未改动（或已回滚），存档未同步。\n请查看日志了解原因。",
+                parent=dlg)
+            self.prefab_status.set("写入游戏数据失败，详见日志")
+            return
+        # 2) 正式同步存档（与试算一致）
+        r = core.sync_container_to_prefab(self.data, key, sync_keep, cell)
+        if not r.get("ok"):
+            log("游戏数据已写入，但存档同步失败：" + (r.get("error") or ""))
+            messagebox.showwarning(
+                "游戏数据已修改，但存档同步失败",
+                (r.get("error") or "同步失败") +
+                "\n\nhdog 预制体已改；可点「游戏数据补丁…」→「还原原始 hdog」回滚，再重新操作。",
+                parent=dlg)
+            self._prefab_load(silent=True)
+            return
+        log("存档同步完成：%d 个实例，迁移物品 %d 件，涉及文件：%s" % (
+            r.get("synced", 0), r.get("moved", 0), "、".join(r.get("files") or [])))
+        for inst in r.get("instances") or []:
+            log("  %s → %s%s" % (
+                inst["label"],
+                "、".join("%s %d×%d(%d件)" % (g["id"], g["size"][0], g["size"][1], g["count"])
+                         for g in inst["kept"]),
+                ("，移除 %d 个子格" % inst["dropped"]) if inst.get("dropped") else ""))
+        self._mark_save_dirty(r.get("files") or [], "预制体子格已修改并同步存档，请保存或回传")
+        self.log("预制体栏位修改：%s（%s）→ %s；已写入 hdog 并同步存档 %d 个实例" % (
+            zh, key, summary, r.get("synced", 0)))
+        log("提示：请点主界面「② 保存到 Venture 存档」把存档写回；重启游戏后生效。")
+        self.set_status("预制体子格已写入游戏数据并同步存档，重启游戏生效")
+        self._prefab_load(silent=True)
+        self.prefab_status.set("完成：hdog 预制体已修改，存档已同步（%d 个实例）。请保存存档并重启游戏。" %
+                               r.get("synced", 0))
 
     # ------------------------------------------------------------ 物品属性 / 批量页（v0.5.0）
 
@@ -2010,7 +2573,7 @@ class App:
 
     def _open_game_patch_dialog(self):
         dlg = tk.Toplevel(self.root)
-        dlg.title("游戏数据补丁（ItemStorableDef）")
+        dlg.title("游戏数据补丁（物品属性 / 容器预制体）")
         dlg.geometry("900x640")
         dlg.transient(self.root)
         ttk.Label(dlg, text="目标 hdog（footlong.base.hdog）：").pack(anchor="w", padx=10, pady=(10, 2))
@@ -2032,7 +2595,8 @@ class App:
                 log("未自动找到，请手动浏览选择")
         ttk.Button(row, text="自动查找", command=auto).pack(side="left", padx=4)
         ttk.Button(row, text="浏览…", command=browse).pack(side="left")
-        ttk.Label(dlg, text="说明：补丁会改写游戏资源第 0 块根包的 ItemStorableDef（占格 / 口袋档位 / 允许口袋 / 允许挂载 / 允许锁定）。"
+        ttk.Label(dlg, text="说明：补丁会改写游戏资源 footlong.base.hdog —— 第 0 块根包的 ItemStorableDef（占格 / 口袋档位 / 允许口袋 / 允许挂载 / 允许锁定）"
+                            "以及容器预制体的内部子格（GridStorage，由「容器与背包」页的「预制体栏位修改…」写入），并自动同步 Venture 的 plan.json。"
                             "首次应用会自动备份原 hdog（同目录 *.h3vr2orig.bak），可一键还原；请先退出游戏再打补丁，改完重启游戏生效。",
                   foreground="#8a4b00", wraplength=860, justify="left").pack(anchor="w", padx=10, pady=6)
         txt = scrolledtext.ScrolledText(dlg, height=22, font=FONT_MONO, state="disabled")

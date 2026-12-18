@@ -1,8 +1,8 @@
 # H3VR2 存档编辑器
 
-[![version](https://img.shields.io/badge/version-v0.5.0-blue)](#下载) · [![license](https://img.shields.io/badge/license-MIT-green)](LICENSE) · [![platform](https://img.shields.io/badge/platform-Windows%2010%2F11-blue)](#下载) · [项目页](https://leonnagant.github.io/h3vr2-save-editor/) · [下载 v0.5.0](https://github.com/LeonNagant/h3vr2-save-editor/releases/tag/v0.5.0)
+[![version](https://img.shields.io/badge/version-v0.6.0-blue)](#下载) · [![license](https://img.shields.io/badge/license-MIT-green)](LICENSE) · [![platform](https://img.shields.io/badge/platform-Windows%2010%2F11-blue)](#下载) · [项目页](https://leonnagant.github.io/h3vr2-save-editor/) · [下载 v0.6.0](https://github.com/LeonNagant/h3vr2-save-editor/releases/tag/v0.6.0)
 
-改 H3VR2 单机存档里的**数值、商店物品与价格、玩家仓库、背包子格与物品属性**，并把修改真正写回设备使其生效。
+改 H3VR2 单机存档里的**数值、商店物品与价格、玩家仓库、背包内部子格与物品属性**，并把修改真正写回设备使其生效。
 Windows 便携版自带 Python 与 adb，**无需安装任何依赖**，解压即用。
 
 > **非官方第三方工具**：与游戏开发者、发行方、平台方无关联，仅用于编辑你自己的单机离线存档。
@@ -13,7 +13,7 @@ Windows 便携版自带 Python 与 adb，**无需安装任何依赖**，解压�
 ## 四步改存档（跟着图做）
 
 > 下面四张图是 **v0.4.0 真实界面**的操作演示：**红框**标出要点的按钮 / 输入框，**圆圈数字**是操作顺序，
-> 图片底部图例说明每步做什么。图中数值为演示用，非真实玩家存档。（v0.5.0 新增的两个标签页暂无配图，见下方「能改什么」。）
+> 图片底部图例说明每步做什么。图中数值为演示用，非真实玩家存档。（v0.5.0 / v0.6.0 新增的标签页与预制体栏位修改对话框暂无配图，见下方「能改什么」。）
 
 ### ① 连接设备 / 本地读取存档
 
@@ -52,8 +52,8 @@ Windows 便携版自带 Python 与 adb，**无需安装任何依赖**，解压�
 
 | 项目 | 内容 |
 |---|---|
-| 当前版本 | **v0.5.0**（2026-12-17） |
-| 下载 | [GitHub Releases · v0.5.0](https://github.com/LeonNagant/h3vr2-save-editor/releases/tag/v0.5.0) → `H3VR2-Save-Editor-v0.5.0-Windows-Portable.zip` |
+| 当前版本 | **v0.6.0**（2026-12-18） |
+| 下载 | [GitHub Releases · v0.6.0](https://github.com/LeonNagant/h3vr2-save-editor/releases/tag/v0.6.0) → `H3VR2-Save-Editor-v0.6.0-Windows-Portable.zip` |
 | 运行 | 解压整个压缩包（支持中文路径）→ 双击 `启动存档编辑器.bat`；窗口没出现就双击 `启动-调试模式.bat` 看报错 |
 | 环境 | Windows 10/11 64 位 + Meta Quest（开发者模式 / USB 调试）；也支持 PC 端 Venture 模拟器 |
 | 依赖 | 无需安装：便携版自带 Python 3.10.5（含 tkinter）与 adb，零第三方 pip 依赖 |
@@ -69,7 +69,8 @@ Windows 便携版自带 Python 与 adb，**无需安装任何依赖**，解压�
 | 数值 | 货币、肉、金属、芥末、经验、血量、游玩统计；弹匣补满 |
 | 商店 | 720 种物品可选，改出售物品 / 售价 / 分区；增删货位、打折、统一定价 |
 | 仓库 | 多页 12×8 网格，换物品、改占格与位置、复制 / 删除 / 新增槽位 |
-| 容器与背包 | 列出存档里所有带子格的容器（背包 / 回收袋 / 口袋内的包），**可视化预览**子格与物品摆放；改子格尺寸（如 4×4 → 2×2）与容器外层占格，放不下自动重排或拒绝回滚 |
+| 容器与背包 | 列出存档里所有带子格的容器（背包 / 回收袋 / 口袋内的包），**可视化预览**子格与物品摆放；改子格尺寸与容器外层占格（存档层），放不下自动重排或拒绝回滚 |
+| 预制体栏位修改 | 选中背包 / 回收袋 / 胸挂口袋里的包，读取并**可视化预览**游戏资源里预制体的内部子格（`GridStorage`），勾选保留哪些格、改宽高与位置（可自动上下排列），一键**改写 hdog 预制体 + 同步存档**：例大型回收袋 6 个 1×3 → 1 个 4×8，步枪包 5 格 → 上下两个 6×12；物品自动保留 / 迁移 / 重算坐标，放不下则拒绝且不改 hdog |
 | 物品属性 / 批量 | 从当前存档或完整物品表多选物品，批量改固有占格（如背包 4×4 → 1×1）、口袋档位 `pocketSize`（步枪也能进小手枪 / 弹匣口袋）、允许口袋 / 挂载 / 锁定；可写入存档已有实例，或写入**游戏数据补丁**（改 hdog 里的 `ItemStorableDef`，对以后新获得的物品生效，自动备份可还原） |
 | 预设 / 收藏 | 保存编辑内容为预设，导出新存档一键还原；收藏快速定位并批量加入；物品属性覆盖也存进 `presets.json` |
 | 全部字段 | 「全部参数（树）」逐字段改、「原始 JSON」整段编辑、「字段说明」生成中文说明 |
@@ -86,7 +87,7 @@ Windows 便携版自带 Python 与 adb，**无需安装任何依赖**，解压�
 
 - **[用户指南（进阶）](docs/USER-GUIDE.md)** —— 连接与传输细节、9 个标签页详解、预设 / 收藏结构、
   Venture 模拟器、包名策略、存档结构与字段、完整配置项、生效原理与回滚、常见问题
-- **[工具说明](tools/README.md)** —— 物品表生成器（游戏更新后读取新物品）与游戏数据补丁器（改 `ItemStorableDef`）
+- **[工具说明](tools/README.md)** —— 物品表生成器（游戏更新后读取新物品）与游戏数据补丁器（改 `ItemStorableDef` 与容器预制体子格）
 - [贡献指南](CONTRIBUTING.md) · [免责声明与 AI 辅助说明](DISCLAIMER.md) · [更新日志](CHANGELOG.md) · [版本摘要](VERSION.txt)
 
 ---
@@ -97,12 +98,12 @@ H3VR2 单机存档以 gzip 压缩的 JSON 存在头显上。本项目把它们�
 并解决「改了不生效」的实际问题（游戏启动时读档、运行中写回，故回传须停游戏 + 冷启动）。
 
 **设计原则**：不改 APK / OBB、不注入、不绕过授权或内购（可选的「游戏数据补丁」只改写
-`footlong.base.hdog` 里物品的静态属性，首次自动备份、可一键还原）·
+`footlong.base.hdog` 里物品的静态属性与容器预制体的内部子格定义，首次自动备份、可一键还原）·
 纯本地零依赖（主程序无账号、无遥测、无上报；仅两个 `tools/` 进阶工具需要 UnityPy）·
 默认只认官方包名 `com.rustltd.h3vr2` · 可回滚（回传前自动备份、补丁前备份 hdog）·
 编辑内容与存档分离（预设存 `presets.json`）。
 
-单元测试 **122/122 通过**，发布包脱敏扫描 0 命中，仓库与发布包均不含玩家存档数据。
+单元测试 **141/141 通过**，发布包脱敏扫描 0 命中，仓库与发布包均不含玩家存档数据。
 详见 [用户指南 · 生效原理](docs/USER-GUIDE.md#8-生效原理风险与回滚)。
 
 ---
@@ -118,4 +119,4 @@ H3VR2 单机存档以 gzip 压缩的 JSON 存在头显上。本项目把它们�
 
 ---
 
-*最后更新：2026-12-17 · v0.5.0*
+*最后更新：2026-12-18 · v0.6.0*

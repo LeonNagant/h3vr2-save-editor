@@ -8,6 +8,7 @@ H3VR2 存档修改器 —— 无头测试
 from __future__ import annotations
 
 import argparse
+import copy
 import glob
 import gzip
 import json
@@ -540,6 +541,193 @@ def unit_tests():
           and raw[info2["entries"][1]["off"]:info2["entries"][1]["off"] + len(blk1)] == blk1)
     check("HDOG 容器大小与块数一致",
           info2["size"] == os.path.getsize(out_tmp) and rb["entries"] == 2)
+
+    # ---------------- v0.6.0：预制体子格（GridStorage）修改与存档同步 ----------------
+    check("子格编号从名称/组件 Id 提取",
+          [core.prefab_grid_slot(x) for x in
+           ("Grid Storage", "Grid Storage (3)", "Grid Storage 2", "GridStorage4", "grid5")]
+          == [0, 3, 2, 4, 5])
+    check("补丁器子格编号规则一致",
+          [gp.grid_slot_from_name(x) for x in
+           ("Grid Storage", "Grid Storage (1)", "Grid Storage 5", "GridStorage0")]
+          == [0, 1, 5, 0])
+
+    def _grid_comp(cid, w, h, items):
+        return {"Id": cid, "State": {"gridSize": [w, h], "items": items, "Version": 0}}
+
+    def _cell_item(ref, x, y, w, h, pos=None, gs=None):
+        it = _mk_item(ref, gs or (w, h))
+        it["rectMin"] = [x, y]
+        it["rectSize"] = [w, h]
+        it["position"] = list(pos) if pos else [0.0, 0.0, 0.0]
+        return it
+
+    pouch_items = [
+        _cell_item("Item/SecCard_L0", 0, 0, 1, 1, [0.0, -0.07, 0.0]),
+        _cell_item("Item/Module_Relay", 0, 1, 1, 1, [0.0, 0.0, 0.0]),
+        _cell_item("Item/Grenade_No69", 0, 2, 1, 1, [0.0, 0.07, 0.0]),
+    ]
+    pouch_g1 = [
+        _cell_item("Item/Module_Relay", 0, 0, 1, 1, [0.0, -0.07, 0.0]),
+        _cell_item("Item/Grenade_M67", 0, 2, 1, 1, [0.0, 0.07, 0.0]),
+    ]
+    pouch_g2 = [_cell_item("Item/Module_Relay", 0, 1, 1, 1, [0.0, 0.0, 0.0])]
+    d20 = {"PlayerHubState.json.gz": {"Version": 0, "Data": {"PlayerState": {
+        "Wearables": [{"Slot": "Chest", "State": {
+            "GridSize": [3, 4], "Objects": [{
+                "ItemDef": "extref://footlong.base/Item/OperatorRiflerRig",
+                "Components": [pocket("Item/DumpPouch_Large_Camo", (2, 2), [
+                    _grid_comp("grid0", 1, 3, copy.deepcopy(pouch_items)),
+                    _grid_comp("grid1", 1, 3, copy.deepcopy(pouch_g1)),
+                    _grid_comp("grid2", 1, 3, copy.deepcopy(pouch_g2)),
+                ])]}]}}],
+        "Pockets": []}}}}
+    r20 = core.sync_container_to_prefab(
+        d20, "DumpPouch_Large_Camo", [{"name": "Grid Storage", "size": [4, 8]}], cell=0.07)
+    node20 = core.get_item_node(d20, core.list_containers(d20)[0]["loc"])
+    comps20 = node20["state"]["Objects"][0]["Components"]
+    g0_20 = comps20[0]["State"]
+    cells20, overlap20 = set(), False
+    for it in g0_20["items"]:
+        x, y = it["rectMin"]
+        w, h = it["rectSize"]
+        for yy in range(y, y + h):
+            for xx in range(x, x + w):
+                overlap20 = overlap20 or (xx, yy) in cells20 or xx >= 4 or yy >= 8
+                cells20.add((xx, yy))
+    pos0 = [it for it in g0_20["items"]
+            if core._state_item_key(it["contents"])[0] == "SecCard_L0"][0]["position"]
+    check("预制体子格同步：多格合并为单格并迁移全部物品",
+          r20["ok"] and r20["synced"] == 1 and len(comps20) == 1
+          and comps20[0]["Id"] == "grid0" and g0_20["gridSize"] == [4, 8]
+          and len(g0_20["items"]) == 6 and not overlap20,
+          "r=%s 物品=%d" % (r20.get("error"), len(g0_20["items"])))
+    check("子格同步后按新中心平移物品 3D 坐标",
+          all(abs(a - b) < 1e-5 for a, b in zip(pos0, [-0.105, -0.245, 0.0])), str(pos0))
+    check("子格同步保留外层占格不变",
+          node20["state"]["GridSize"] == [2, 2], str(node20["state"]["GridSize"]))
+
+    d21 = copy.deepcopy(d20)
+    before21 = copy.deepcopy(d21)
+    r21 = core.sync_container_to_prefab(
+        d21, "DumpPouch_Large_Camo", [{"name": "Grid Storage", "size": [1, 1]}], cell=0.07)
+    check("预制体子格同步放不下时整体回滚",
+          (not r21["ok"]) and d21 == before21 and bool(r21.get("error")),
+          r21.get("error", ""))
+
+    d22 = copy.deepcopy(d20)
+    r22 = core.sync_container_to_prefab(
+        d22, "DumpPouch_Large_Camo",
+        [{"name": "Grid Storage", "size": [2, 4]},
+         {"name": "Grid Storage (3)", "size": [2, 2]}], cell=0.07)
+    node22 = core.get_item_node(d22, core.list_containers(d22)[0]["loc"])
+    comps22 = node22["state"]["Objects"][0]["Components"]
+    ids22 = [c["Id"] for c in comps22]
+    total22 = sum(len(c["State"]["items"]) for c in comps22)
+    check("预制体子格同步：多格保留与缺失组件克隆",
+          r22["ok"] and ids22 == ["grid0", "grid3"]
+          and [c["State"]["gridSize"] for c in comps22] == [[2, 4], [2, 2]]
+          and total22 == 6,
+          "ids=%s total=%d err=%s" % (ids22, total22, r22.get("error")))
+
+    # HDOG 尾记录（只有 名长+名+tag）解析与重建
+    blk_a = b"BUNDLE-A" * 5
+    blk_b = b"BUNDLE-B" * 7
+    tail_name = b"Xpl.bank"
+    h2 = os.path.join(d17, "tail.hdog")
+    with open(h2, "wb") as f:
+        f.write(b"HDOG\x00" + man)
+        o0 = 5 + len(man)
+        f.write(blk_a)
+        o1 = o0 + len(blk_a)
+        f.write(blk_b)
+        foff = f.tell()
+        f.write(_st.pack("<II", 5, len(man)))
+        recs = [("manifest", "INFO", o0, len(blk_a)), ("first", "UABR", o1, len(blk_b))]
+        for nm, tg, of, sz in recs:
+            nb = nm.encode()
+            f.write(_st.pack("<B", len(nb)) + nb + tg.encode().ljust(4, b" ")
+                    + _st.pack("<II", of, sz))
+        f.write(_st.pack("<B", len(tail_name)) + tail_name + b"FMBK")
+        f.write(_st.pack("<II", len(recs) + 1, foff))
+    ti = gp.parse_hdog(h2)
+    check("HDOG 解析保留尾记录（名+tag）",
+          ti["tail_entry"] == {"name": "Xpl.bank", "tag": "FMBK"} and len(ti["entries"]) == 2,
+          str(ti.get("tail_entry")))
+    same = os.path.join(d17, "same.hdog")
+    gp.rebuild_hdog_blocks(h2, ti, {1: blk_b}, same)
+    check("HDOG 重建（含尾记录）与原文件逐字节一致",
+          open(same, "rb").read() == open(h2, "rb").read())
+    bigger = os.path.join(d17, "bigger.hdog")
+    gp.rebuild_hdog_blocks(h2, ti, {1: blk_b + b"MORE"}, bigger)
+    bi = gp.parse_hdog(bigger)
+    check("HDOG 替换非 0 块并重写尾记录",
+          bi["tail_entry"] == ti["tail_entry"] and bi["entries"][1]["size"] == len(blk_b) + 4
+          and bi["entries"][0]["off"] == ti["entries"][0]["off"]
+          and bi["entries"][1]["off"] == ti["entries"][1]["off"]
+          and bi["footer_off"] == ti["footer_off"] + 4)
+
+    # 补丁器纯逻辑：块名错位定位 / keep 规范化 / 补丁格式 / 标志类型 / plan.json 同步
+    fake_info = {"entries": [
+        {"name": "manifest", "tag": "INFO", "off": 0, "size": 1},
+        {"name": "block-holder", "tag": "UABR", "off": 0, "size": 1},
+        {"name": "footlong.base_DumpPouch_Large_Camo", "tag": "UABR", "off": 0, "size": 1},
+    ]}
+    check("预制体包块定位：错位一格（idx-1）",
+          gp._find_bundle_block(fake_info, "footlong.base_DumpPouch_Large_Camo") == 1
+          and gp._resolve_bundle_name(fake_info, key="DumpPouch_Large_Camo")
+          == "footlong.base_DumpPouch_Large_Camo"
+          and gp._resolve_bundle_name(fake_info, bundle="DumpPouch_Large_Camo")
+          == "footlong.base_DumpPouch_Large_Camo")
+    miss = ""
+    try:
+        gp._resolve_bundle_name(fake_info, key="NoSuchItem")
+    except KeyError as e:
+        miss = str(e)
+    check("找不到预制体包时报错可读", "NoSuchItem" in miss, miss[:60])
+
+    bad_msgs = []
+    for bad in ([], [{"name": "A", "size": [0, 3]}],
+                [{"name": "A", "size": [2, 2]}, {"name": "A", "size": [1, 1]}],
+                [{"size": [1, 1]}]):
+        try:
+            gp._normalize_keep(bad)
+        except ValueError as e:
+            bad_msgs.append(str(e))
+    check("keep 规格非法时拒绝", len(bad_msgs) == 4, "；".join(bad_msgs)[:90])
+    okp = gp._normalize_keep([{"name": "Grid Storage 1", "size": [6, 12],
+                               "pos": [0.0, 0.35]}])
+    check("keep 规格规范化",
+          okp == [{"name": "Grid Storage 1", "size": [6, 12], "pos": [0.0, 0.35]}], str(okp))
+    cp1 = gp._clean_bundle_patches({"footlong.base_X": {"keep": [{"name": "G", "size": [2, 2]}]}})
+    cp2 = gp._clean_bundle_patches([{"key": "DumpPouch_Large_Camo",
+                                     "keep": [{"name": "G", "size": [4, 8]}]}])
+    check("预制体补丁配置两种写法均可解析",
+          len(cp1) == 1 and cp1[0]["bundle"] == "footlong.base_X" and len(cp2) == 1
+          and cp2[0]["bundle"] == "DumpPouch_Large_Camo" and cp2[0]["keep"][0]["size"] == [4, 8])
+    tb = {"m_Enabled": 1, "m_IsActive": True}
+    gp._set_flag(tb, "m_Enabled", False)
+    gp._set_flag(tb, "m_IsActive", False)
+    check("启用标志按原类型写回（int/bool）",
+          tb["m_Enabled"] == 0 and isinstance(tb["m_Enabled"], int)
+          and tb["m_IsActive"] is False)
+    gp._set_flag(tb, "m_Enabled", True)
+    gp._set_flag(tb, "m_IsActive", True)
+    check("启用标志恢复为 1/True", tb["m_Enabled"] == 1 and tb["m_IsActive"] is True)
+
+    plan_p = os.path.join(d17, "plan.json")
+    with open(plan_p, "w", encoding="utf-8") as f:
+        json.dump({"files": [{"name": "other.bin", "sha256": "x", "size": 1},
+                             {"name": "fake.hdog", "sha256": "old", "size": 1}]}, f)
+    sp = gp.sync_plan_json(fake_hdog, log=lambda *_: None)
+    with open(plan_p, "r", encoding="utf-8") as f:
+        pj = json.load(f)
+    h_entry = [x for x in pj["files"] if x["name"] == "fake.hdog"][0]
+    check("补丁后同步 Venture plan.json 的 sha256/size",
+          bool(sp) and h_entry["size"] == os.path.getsize(fake_hdog)
+          and len(h_entry["sha256"]) == 64
+          and [x for x in pj["files"] if x["name"] == "other.bin"][0]["sha256"] == "x")
+    check("plan.json 无对应文件时不误改", gp.sync_plan_json(bigger, log=lambda *_: None) is None)
 
     # ---------------- 发布约束：默认只列官方包名 ----------------
     # 断言里不写任何非官方包名，避免出现「代码里预置了它」的反效果。

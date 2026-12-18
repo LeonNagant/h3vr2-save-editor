@@ -1,29 +1,43 @@
 H3VR2 存档编辑器
 ================
 
-当前版本：v0.5.0
-发布日期：2026-12-17
+当前版本：v0.6.0
+发布日期：2026-12-18
 仓库：https://github.com/LeonNagant/h3vr2-save-editor
 项目页：https://leonnagant.github.io/h3vr2-save-editor/
-下载：https://github.com/LeonNagant/h3vr2-save-editor/releases/tag/v0.5.0
+下载：https://github.com/LeonNagant/h3vr2-save-editor/releases/tag/v0.6.0
 
-v0.5.0 功能
-- 新增「容器与背包」页：列出存档里所有带子格的容器（背包 / 回收袋 / 穿戴口袋内的包，
-  跨 Inventory.json.gz 与 PlayerHubState.json.gz），可视化预览选中子格的格子与物品摆放
-  （越界标红），可改子格尺寸（gridSize）与容器外层占格（contents.GridSize）；
-  放不下原有物品时拒绝并回滚
-- 新增「物品属性 / 批量」页：从「当前存档中的物品」或「完整物品表（720 条）」多选物品，
-  批量改固有占格 gridSize、口袋档位 pocketSize（0 极小弹匣 / 1 小手枪 / 2 大步枪 / 3 背包）、
-  允许口袋 allowPocket / 允许挂载 allowHarness / 允许锁定 allowSpawnLock；
-  可写入当前存档已有实例（占格 + 自动重排仓库页与子格，放不下顺延）或写入游戏数据补丁
-- 新增游戏数据补丁（tools/game_storable_patcher.py）：改 footlong.base.hdog 第 0 块根包的
-  ItemStorableDef，对以后新获得的物品也生效；首次自动备份原 hdog（*.h3vr2orig.bak），
-  支持查看状态与一键还原；需 Python 3.10 + UnityPy（仅该工具需要，主程序仍零依赖）
-- 物品表更新至 720 条（705 条引用已验证）：按 12.12 机翻汉化版校验物品表生成器并重新合并，
-  新增 36 件（弹匣 / 导轨转接 / 刺刀 / 装饰等），修复 Props / Cosmetics 分类缺失
-- 物品属性覆盖保存在 presets.json 的 item_overrides 中，可复用、可清除
+v0.6.0 功能
+- 新增「预制体栏位修改…」（容器与背包页）：选中背包 / 回收袋 / 胸挂口袋里的包后，读取
+  hdog 中该物品预制体的全部内部子格（GridStorage），按位置与格距可视化预览布局；
+  可勾选保留哪些子格、修改每个子格的宽高与位置（支持「自动上下排列」），一键
+  「应用到游戏数据 + 同步存档」：
+  - 改写 hdog 预制体：gridSize / 碰撞体 / 网格渲染器 / 描边与阴影 / 位置 /
+    Backpack.storageGrids，其余子格从列表移除并禁用隐藏；
+  - 同时把存档里所有该容器实例同步为新尺寸：保留子格内物品尽量保留原位，
+    来自被移除子格或放不下的物品自动迁移到其它保留子格，仍放不下则整体回滚并拒绝
+    （此时不会改动 hdog）；物品 3D position 按新旧子格中心平移。
+- 游戏数据补丁器 v1.1（tools/game_storable_patcher.py）：
+  - 新增 inspect-bundle / apply-bundles：通用预制体子格修改（支持任意背包 / 回收袋 /
+    口袋内包的 GridStorage），按「块名错位一格（idx-1）」定位包并校验块内 AssetBundle 名，
+    重存后重新加载校验；
+  - HDOG 容器重建保留文件尾最后一条「名 + tag」尾记录（缺了它游戏会在
+    PackedFile.TryGetFileEntries 抛 EndOfStreamException 卡载入）；
+  - 补丁后自动同步 Venture 的 plan.json（hdog 的 sha256 / size），避免启动器判定损坏重下；
+  - apply / apply-bundles 合并写入 game_patch_manifest.json（同时保留 ItemStorableDef 覆盖
+    与预制体补丁记录），restore 还原后同步 plan.json 并清空当前补丁记录；写入保持
+    .obb/local 硬链接（原地覆写 + 截断 + fsync）。
+- 已实机验证的配方（v0.6.0 起界面即可完成）：
+  - M4A1 固有占格 1×2、可存入手枪栏（物品属性 / 批量 → 写入游戏数据补丁）
+  - 大型回收袋：内部 1 个 4×8 子格（预制体栏位修改），自身占格 2×2（物品属性 / 批量），
+    可存入弹匣 / 手枪栏
+  - 步枪包：上下两个 6×12 子格（预制体栏位修改，总 6 宽 × 24 高），物品保留并自动迁移
+- 单元测试 141/141 通过（新增 19 项：子格编号提取、存档同步合并 / 多格保留 / 克隆缺失组件 /
+  放不下整体回滚、3D 坐标平移、HDOG 尾记录解析与逐字节重建、块名错位定位、keep 规范化、
+  启用标志类型保持、plan.json 同步）
 
 历史版本
+- v0.5.0：容器与背包可视化 + 物品属性批量修改 + 游戏数据补丁器（ItemStorableDef）+ 物品表 720 条
 - v0.4.0：物品表 684 条（SCAR 系列等 18 件）；新增独立工具物品表生成器
 - v0.3.0：Venture 模拟器（PC 端）存档支持，自动查找 / 手动选目录 / 直接写回 + 备份
   （社区贡献者 Niko666233 通过 PR #1 提供）
@@ -31,9 +45,11 @@ v0.5.0 功能
   默认包名收敛为官方包名 com.rustltd.h3vr2，仅「自动探测」后枚举设备真实包名
 - v0.1.0：全参数编辑、商店物品与价格编辑、一键 USB / 局域网导出与回传
 
-验证：单元测试 122/122 通过（含 v0.5.0 新增 19 项：容器遍历、子格缩放与回滚、
-物品占格修改与旋转保持、批量覆盖写入、网格重排、HDOG 解析与重建、覆盖配置往返）；
-真实 footlong.base.hdog 往返测试：打补丁 → 扫描校验 → 还原 → sha256 与原文件一致。
-真实存档写入与游戏内实际效果需用户实机确认。头显 adb 链路本版本未改动。
+验证：单元测试 141/141 通过；合成 HDOG（内嵌真实原始预制体包）端到端测试：
+inspect → apply-bundles → 再次 inspect 校验 → 还原后与原文件逐字节一致；
+GUI 冒烟：容器页、预制体栏位修改对话框（读取 / 编辑 / 自动排列 / 重新读取）与完整
+「应用 + 同步存档」流程在临时合成 HDOG 上通过；真实存档实机确认：大型回收袋
+（内部 4×8 格、自身 2×2 占格、可存弹匣 / 手枪栏）与步枪包（两个 6×12 格）经用户实机验证正常。
+头显 adb 链路本版本未改动。
 
 本项目使用 AI 生成辅助，详见 README.md 与 DISCLAIMER.md。

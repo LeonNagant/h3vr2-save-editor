@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="description" content="H3VR2 存档编辑器：面向 Meta Quest 单机存档的非官方第三方编辑工具。跟着四步图示改数值、商店物品、仓库、背包子格与物品属性，一键导出回传并真正生效。Windows 便携版，零依赖。">
 <meta name="keywords" content="H3VR2, 存档编辑器, Quest, 单机存档, 商店编辑, 仓库编辑, 背包格子, 物品属性, 预设, 开源">
-<title>H3VR2 存档编辑器 · v0.5.0</title>
+<title>H3VR2 存档编辑器 · v0.6.0</title>
 <style>
   :root{
     --ink:#0f172a; --muted:#5b6b80; --line:#dfe6ef; --bg:#f5f8fc;
@@ -125,14 +125,14 @@
     <p class="sub">改 H3VR2 单机存档里的<strong>数值、商店物品与价格、玩家仓库、背包子格与物品属性</strong>，并把修改真正写回设备使其生效。
        Windows 便携版自带 Python 与 adb，<strong>无需安装任何依赖</strong>，解压即用。</p>
     <div>
-      <span class="tag">v0.5.0</span>
+      <span class="tag">v0.6.0</span>
       <span class="tag">Windows 便携版</span>
       <span class="tag">零第三方依赖</span>
       <span class="tag">AI 生成辅助</span>
     </div>
-    <p class="meta">发布日期 2026-12-17 · 自带 Python 3.10.5 与 adb · 跟着下方图示操作即可</p>
+    <p class="meta">发布日期 2026-12-18 · 自带 Python 3.10.5 与 adb · 跟着下方图示操作即可</p>
     <div class="btns">
-      <a class="btn btn-primary" href="https://github.com/LeonNagant/h3vr2-save-editor/releases/tag/v0.5.0">下载 v0.5.0 便携版</a>
+      <a class="btn btn-primary" href="https://github.com/LeonNagant/h3vr2-save-editor/releases/tag/v0.6.0">下载 v0.6.0 便携版</a>
       <a class="btn btn-ghost" href="#how">看四步图示 ↓</a>
     </div>
   </div>
@@ -143,7 +143,7 @@
     <h2>四步改存档（跟着图做）</h2>
     <p class="lead">下面是 <strong>v0.4.0 真实界面</strong>的操作演示：<b style="color:var(--red)">红框</b>标出要点的按钮 / 输入框，
        圆圈数字是操作顺序，图片底部图例说明每步做什么。图中数值为演示用，非真实玩家存档。
-       （v0.5.0 新增的「容器与背包」「物品属性 / 批量」两页暂无配图，见下方功能说明与用户指南。）</p>
+       （v0.5.0 新增的「容器与背包」「物品属性 / 批量」两页与 v0.6.0 新增的「预制体栏位修改」弹窗暂无配图，见下方功能说明与用户指南。）</p>
 
     <div class="notice amber">
       <h3>先记住这一条：游戏只在「启动时」读档</h3>
@@ -198,8 +198,8 @@
     <h2>下载与运行</h2>
     <table>
       <tr><th style="width:180px">项目</th><th>内容</th></tr>
-      <tr><td>当前版本</td><td><span class="pill">v0.5.0</span>（2026-12-17）</td></tr>
-      <tr><td>下载</td><td><a href="https://github.com/LeonNagant/h3vr2-save-editor/releases/tag/v0.5.0">Releases · v0.5.0</a> → <code>H3VR2-Save-Editor-v0.5.0-Windows-Portable.zip</code>（ASCII 资产名，解压后目录与说明均为中文）</td></tr>
+      <tr><td>当前版本</td><td><span class="pill">v0.6.0</span>（2026-12-18）</td></tr>
+      <tr><td>下载</td><td><a href="https://github.com/LeonNagant/h3vr2-save-editor/releases/tag/v0.6.0">Releases · v0.6.0</a> → <code>H3VR2-Save-Editor-v0.6.0-Windows-Portable.zip</code>（ASCII 资产名，解压后目录与说明均为中文）</td></tr>
       <tr><td>运行</td><td>解压整个压缩包（支持中文路径）→ 双击 <code>启动存档编辑器.bat</code>；窗口没出现就双击 <code>启动-调试模式.bat</code> 看报错</td></tr>
       <tr><td>环境</td><td>Windows 10/11 64 位 + Meta Quest（开发者模式 / USB 调试）；也支持 PC 端 Venture 模拟器</td></tr>
       <tr><td>依赖</td><td>主程序无需安装：自带 Python 3.10.5（含 tkinter）与 adb，零第三方 pip 依赖；<code>tools/</code> 下的物品表生成器与游戏数据补丁器需 UnityPy</td></tr>
@@ -215,17 +215,18 @@
       <div class="card"><h3>商店</h3><p>720 种物品可选，改出售物品 / 售价 / 分区；增删货位、打折、统一定价。</p></div>
       <div class="card"><h3>仓库</h3><p>多页 12×8 网格，换物品、改占格与位置、复制 / 删除 / 新增槽位。</p></div>
       <div class="card"><h3>容器与背包 <span class="pill">新</span></h3><p>列出带子格的背包 / 回收袋 / 口袋内的包，可视化预览子格与物品摆放；改子格尺寸（如 4×4 → 2×2）与外层占格，放不下自动重排或拒绝回滚。</p></div>
+      <div class="card"><h3>预制体栏位修改 <span class="pill">新</span></h3><p>可视化改背包 / 胸挂 / 腰带的真实栏位：选中预制体包，勾选保留哪些 <code>GridStorage</code> 子格、逐个改宽高与位置、自动上下排列，一键写入 <code>hdog</code> 并同步存档内物品与 3D 坐标。支持「回收袋 6 个 1×3 → 单个 4×8」「步枪包 → 两个 6×12」等配方。</p></div>
       <div class="card"><h3>物品属性 / 批量 <span class="pill">新</span></h3><p>从存档或完整物品表多选物品，批量改固有占格（如背包 4×4 → 1×1）、口袋档位 <code>pocketSize</code>（步枪也能进小手枪 / 弹匣口袋）、允许口袋 / 挂载 / 锁定；可写入存档实例或游戏数据补丁。</p></div>
       <div class="card"><h3>预设 / 收藏</h3><p>保存编辑内容为预设，导出新存档一键还原；收藏快速定位并批量加入；物品属性覆盖也存进 <code>presets.json</code>。</p></div>
       <div class="card"><h3>全部字段</h3><p>「全部参数（树）」逐字段改、「原始 JSON」整段编辑、「字段说明」生成中文说明。</p></div>
       <div class="card"><h3>物品表生成器</h3><p>游戏更新后从自己的安装包读取新物品、增量更新物品表，让修改器认识新枪新物件。</p></div>
-      <div class="card"><h3>游戏数据补丁器 <span class="pill">新</span></h3><p>改 <code>footlong.base.hdog</code> 里的 <code>ItemStorableDef</code>，让属性修改对以后新获得的物品也生效；首次自动备份，可一键还原。</p></div>
+      <div class="card"><h3>游戏数据补丁器 <span class="pill">新</span></h3><p>改 <code>footlong.base.hdog</code> 里的 <code>ItemStorableDef</code>（固有占格 / 口袋档位）与容器预制体 <code>GridStorage</code> 子格；修复 HDOG 尾记录，同步 <code>plan.json</code> 与硬链接，首次自动备份，可一键还原。</p></div>
     </div>
     <div class="notice" style="margin-top:20px">
       <h3>非官方 · 仅用于自己的单机存档</h3>
       <p>与游戏开发者、发行方、平台方无关联，只读写自己的单机存档 JSON，不修改 APK / OBB、不注入，
          不绕过授权或内购，不收集或上传任何数据。可选的「游戏数据补丁」只改写 <code>footlong.base.hdog</code>
-         里物品的静态属性，首次自动备份、可一键还原。默认且仅列官方包名 <code>com.rustltd.h3vr2</code>。</p>
+         里物品的静态属性与容器预制体子格定义，首次自动备份、可一键还原。默认且仅列官方包名 <code>com.rustltd.h3vr2</code>。</p>
     </div>
   </div>
 </section>
@@ -235,16 +236,17 @@
     <h2>进阶与开发者文档</h2>
     <p class="lead">想了解细节、排查问题或参与开发，请读二级文档（底层技术细节都收在那里，首页只保留上图的基础流程）。</p>
     <div class="grid g2">
-      <div class="card"><h3>用户指南（进阶）</h3><p>连接与传输细节、9 个标签页详解（含容器与背包、物品属性 / 批量、游戏数据补丁）、预设 / 收藏结构、Venture 模拟器、包名策略、存档结构与字段、完整配置项、生效原理与回滚、常见问题。
+      <div class="card"><h3>用户指南（进阶）</h3><p>连接与传输细节、9 个标签页与「预制体栏位修改」弹窗详解（含容器与背包、物品属性 / 批量、游戏数据补丁）、预设 / 收藏结构、Venture 模拟器、包名策略、存档结构与字段、完整配置项、生效原理与回滚、常见问题。
         <a href="https://github.com/LeonNagant/h3vr2-save-editor/blob/main/docs/USER-GUIDE.md">阅读 →</a></p></div>
-      <div class="card"><h3>附带工具说明</h3><p>物品表生成器（游戏更新后读取新物品）与游戏数据补丁器（改 <code>ItemStorableDef</code>）的用法、参数与限制。
+      <div class="card"><h3>附带工具说明</h3><p>物品表生成器（游戏更新后读取新物品）与游戏数据补丁器（改 <code>ItemStorableDef</code> 与预制体 <code>GridStorage</code> 子格）的用法、参数与限制。
         <a href="https://github.com/LeonNagant/h3vr2-save-editor/blob/main/tools/README.md">阅读 →</a></p></div>
       <div class="card"><h3>文档索引</h3><p>免责声明与 AI 辅助说明、贡献指南、更新日志、版本摘要。
         <a href="https://github.com/LeonNagant/h3vr2-save-editor#进阶与开发者文档">在仓库首页查看 →</a></p></div>
-      <div class="card"><h3>验证与边界</h3><p>单元测试 122/122 通过，发布包脱敏 0 命中；真实 hdog 打补丁 → 还原后 sha256 与原文件一致；存档写入与游戏内实际效果需实机确认。
+      <div class="card"><h3>验证与边界</h3><p>单元测试 141/141 通过，发布包脱敏 0 命中；真实 hdog 打补丁 → 还原后 sha256 与原文件一致；预制体栏位修改已在真实存档与游戏实机检验（回收袋 4×8、步枪包两个 6×12）。
         <a href="https://github.com/LeonNagant/h3vr2-save-editor/blob/main/docs/USER-GUIDE.md#8-生效原理风险与回滚">了解风险 →</a></p></div>
     </div>
-    <p class="lead" style="margin-top:18px">版本沿革：v0.5.0 新增「容器与背包」页（子格可视化与尺寸修改）、「物品属性 / 批量」页与游戏数据补丁器，物品表更新至 720 条；
+    <p class="lead" style="margin-top:18px">版本沿革：v0.6.0 新增「预制体栏位修改」可视化界面，游戏数据补丁器支持预制体 <code>GridStorage</code> 子格、修复 HDOG 尾记录并同步 <code>plan.json</code> 与存档；
+       v0.5.0 新增「容器与背包」页（子格可视化与尺寸修改）、「物品属性 / 批量」页与游戏数据补丁器，物品表更新至 720 条；
        v0.4.0 更新物品表至 684 条（新增 SCAR 系列等 18 件）并附物品表生成器；
        v0.3.0 新增 Venture 模拟器存档支持（社区贡献 PR #1）；v0.2.0 新增预设 / 仓库编辑 / 收藏并修复中文路径导出；
        v0.1.0 为首个公开版本。</p>
@@ -254,7 +256,7 @@
 <div class="footer">
   <div class="wrap cols">
     <div>
-      <div><strong>H3VR2 存档编辑器</strong> · v0.5.0 · 非官方第三方工具</div>
+      <div><strong>H3VR2 存档编辑器</strong> · v0.6.0 · 非官方第三方工具</div>
       <div style="margin-top:6px">本项目使用 <strong>AI 生成辅助</strong>，经人工审阅与测试后发布。</div>
       <div style="margin-top:6px">游戏名称与商标归各自权利人所有；本项目与其无关联、未获授权。</div>
     </div>
