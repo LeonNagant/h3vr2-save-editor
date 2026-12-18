@@ -1718,8 +1718,8 @@ class App:
                 pass
         dlg = tk.Toplevel(self.root)
         dlg.title("预制体栏位修改 — %s（%s）" % (zh, key))
-        dlg.geometry("1040x820")
-        dlg.minsize(940, 720)
+        dlg.geometry("1120x820")
+        dlg.minsize(1000, 720)
         dlg.transient(self.root)
         self._prefab_dlg = dlg
         self._prefab_key = key
@@ -2034,7 +2034,11 @@ class App:
         cv.create_text(8, 10, anchor="w", fill="#666666", font=("Consolas", 8),
                        text="格距 %.3f m ｜ 上=+Y" % cell)
         sel = getattr(self, "_prefab_sel", -1)
-        for i, r in enumerate(rows):
+        # 先画将移除的灰格（作底），再画保留的蓝格，最后画选中行，避免灰格遮住保留格
+        order = sorted(range(len(rows)),
+                       key=lambda i: 2 if i == sel else (1 if rows[i]["keep"] else 0))
+        for i in order:
+            r = rows[i]
             wm, hm = r["size"][0] * cell, r["size"][1] * cell
             px0, py1 = to_px(r["pos"][0] - wm / 2.0, r["pos"][1] - hm / 2.0)
             px1, py0 = to_px(r["pos"][0] + wm / 2.0, r["pos"][1] + hm / 2.0)
@@ -2086,8 +2090,15 @@ class App:
             return
         tmp = os.path.join(tempfile.gettempdir(), "h3vr2_inspect_%d.json" % os.getpid())
         log("—— 读取预制体布局：%s / %s ——" % (os.path.basename(hdog), key))
+
+        def _inspect_log(s):
+            for ln in (s or "").splitlines():
+                if ln.strip().startswith("已写出"):
+                    continue
+                log(ln)
+
         code, _out = self._run_patcher(
-            ["inspect-bundle", hdog, "--key", key, "-o", tmp], log_fn=log)
+            ["inspect-bundle", hdog, "--key", key, "-o", tmp], log_fn=_inspect_log)
         info = None
         if os.path.isfile(tmp):
             try:
@@ -2538,7 +2549,8 @@ class App:
             code = 1
         if log_fn:
             log_fn(out)
-        tail = [ln for ln in out.strip().splitlines() if ln.strip()]
+        tail = [ln for ln in out.strip().splitlines()
+                if ln.strip() and not ln.strip().startswith("已写出")]
         if tail:
             self.log("游戏数据补丁：" + tail[-1])
         return code, out

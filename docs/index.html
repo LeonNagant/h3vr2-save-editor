@@ -111,6 +111,7 @@
     <div class="brand">H3VR2 <span>存档编辑器</span></div>
     <nav class="nav-links">
       <a href="#how">四步流程</a>
+      <a href="#v060">新功能</a>
       <a href="#download">下载</a>
       <a href="#features">功能</a>
       <a href="#docs">进阶文档</a>
@@ -143,7 +144,7 @@
     <h2>四步改存档（跟着图做）</h2>
     <p class="lead">下面是 <strong>v0.4.0 真实界面</strong>的操作演示：<b style="color:var(--red)">红框</b>标出要点的按钮 / 输入框，
        圆圈数字是操作顺序，图片底部图例说明每步做什么。图中数值为演示用，非真实玩家存档。
-       （v0.5.0 新增的「容器与背包」「物品属性 / 批量」两页与 v0.6.0 新增的「预制体栏位修改」弹窗暂无配图，见下方功能说明与用户指南。）</p>
+       （v0.5.0 / v0.6.0 新增的容器与背包、物品属性 / 批量、预制体栏位修改见下方「v0.6.0 新功能」与功能说明。）</p>
 
     <div class="notice amber">
       <h3>先记住这一条：游戏只在「启动时」读档</h3>
@@ -190,6 +191,44 @@
       <img src="images/step4-push.png" alt="步骤4：点击回传按钮使修改生效，另有保存本地与恢复备份按钮">
       <p class="legend-tip">图中 <b>①</b> 保存到本地 / Venture <b>②</b> 回传头显并冷启动生效 <b>③</b> 出问题可回滚</p>
     </div>
+  </div>
+</section>
+
+<section id="v060">
+  <div class="wrap">
+    <h2>v0.6.0 新功能：可视化改背包 / 胸挂 / 腰带栏位</h2>
+    <p class="lead">以前只改存档里的格子会被游戏读档时覆盖；现在直接改游戏资源预制体里的真实栏位（<code>GridStorage</code>），
+       一键写入 <code>footlong.base.hdog</code> 并同步存档。下面是真实界面截图（红框 + 数字为操作顺序）。</p>
+
+    <div class="shot">
+      <div class="shot-head"><span class="shot-num">1</span><div>
+        <h3>选中容器 → 打开「预制体栏位修改…」</h3>
+        <p>在「容器与背包」页选中要改的容器（例：胸挂口袋里的回收袋），点右上角「预制体栏位修改…」。</p>
+      </div></div>
+      <img src="images/v060-1-select.png" alt="容器与背包页选中胸挂里的回收袋，红框标出预制体栏位修改按钮">
+    </div>
+
+    <div class="shot">
+      <div class="shot-head"><span class="shot-num">2</span><div>
+        <h3>改保留 / 宽高 / 位置 → 预览 → 应用</h3>
+        <p>勾选保留哪些子格、改宽 / 高（1~32）与位置，点「更新到列表」；多格点「自动上下排列」；
+           右侧实时预览（蓝=保留，灰虚线=将移除）；确认后点「应用到游戏数据 + 同步存档」。
+           应用前先试算存档：物品原位优先，放不下或来自被移除子格的物品自动迁移；放不下会拒绝且不改 hdog。</p>
+      </div></div>
+      <img src="images/v060-2-prefab-edit.png" alt="预制体栏位修改对话框：左侧子格列表与编辑区，右侧预览单个 4×8 子格">
+    </div>
+
+    <div class="shot">
+      <div class="shot-head"><span class="shot-num">3</span><div>
+        <h3>实机效果：步枪包两个 6×12 大格</h3>
+        <p>大型回收袋 6 个 1×3 → 单个 4×8、步枪包 5 格 → 上下两个 6×12，均已在游戏实机验证；物品保留正常。</p>
+      </div></div>
+      <img src="images/v060-3-prefab-result.png" alt="步枪包预制体：保留 Grid Storage 1 与 2 各 6×12，右侧预览上下两个 6×12 大格">
+    </div>
+
+    <p class="lead" style="margin-top:6px">配套界面：<b>物品属性 / 批量</b>（改固有占格与口袋档位，写入存档或游戏数据补丁）与
+       <b>游戏数据补丁</b>（查看已应用补丁、一键还原原始 hdog）。详见
+       <a href="https://github.com/LeonNagant/h3vr2-save-editor#v060-新功能可视化改背包--胸挂--腰带栏位">仓库 README</a>。</p>
   </div>
 </section>
 
